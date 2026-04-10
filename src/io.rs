@@ -55,6 +55,28 @@ pub struct RunSummary {
     pub n_bins: usize,
     pub n_segments: usize,
     pub n_calls: usize,
+    #[serde(default)]
+    pub runtime_total_s: f64,
+    #[serde(default)]
+    pub stage_count_s: f64,
+    #[serde(default)]
+    pub stage_correct_s: f64,
+    #[serde(default)]
+    pub stage_segment_s: f64,
+    #[serde(default)]
+    pub stage_call_s: f64,
+    #[serde(default)]
+    pub cn_state_0: usize,
+    #[serde(default)]
+    pub cn_state_1: usize,
+    #[serde(default)]
+    pub cn_state_2: usize,
+    #[serde(default)]
+    pub cn_state_3: usize,
+    #[serde(default)]
+    pub cn_state_4: usize,
+    #[serde(default)]
+    pub cn_state_5_plus: usize,
 }
 
 // ── writers ───────────────────────────────────────────────────────────────
@@ -168,6 +190,17 @@ pub fn write_run_manifest_tsv(path: &str, summary: &RunSummary) -> Result<()> {
     writeln!(file, "n_bins\t{}", summary.n_bins)?;
     writeln!(file, "n_segments\t{}", summary.n_segments)?;
     writeln!(file, "n_calls\t{}", summary.n_calls)?;
+    writeln!(file, "runtime_total_s\t{:.6}", summary.runtime_total_s)?;
+    writeln!(file, "stage_count_s\t{:.6}", summary.stage_count_s)?;
+    writeln!(file, "stage_correct_s\t{:.6}", summary.stage_correct_s)?;
+    writeln!(file, "stage_segment_s\t{:.6}", summary.stage_segment_s)?;
+    writeln!(file, "stage_call_s\t{:.6}", summary.stage_call_s)?;
+    writeln!(file, "cn_state_0\t{}", summary.cn_state_0)?;
+    writeln!(file, "cn_state_1\t{}", summary.cn_state_1)?;
+    writeln!(file, "cn_state_2\t{}", summary.cn_state_2)?;
+    writeln!(file, "cn_state_3\t{}", summary.cn_state_3)?;
+    writeln!(file, "cn_state_4\t{}", summary.cn_state_4)?;
+    writeln!(file, "cn_state_5_plus\t{}", summary.cn_state_5_plus)?;
     Ok(())
 }
 

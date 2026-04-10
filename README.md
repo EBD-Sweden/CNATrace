@@ -61,6 +61,11 @@ This writes:
 - `results/K562_WGS/run_manifest.tsv`
 - `results/K562_WGS/run_summary.json`
 
+`run_summary.json` includes machine-readable batch metadata like:
+- total runtime
+- per-stage runtimes (`count`, `correct`, `segment`, `call`)
+- CN-state bucket counts (`cn_state_0` … `cn_state_5_plus`)
+
 ### Aggregate many run summaries after a batch sweep
 ```bash
 cnunify summarize-runs \

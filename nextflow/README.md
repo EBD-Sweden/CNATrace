@@ -93,7 +93,7 @@ results/
 └── trace.txt
 ```
 
-`run_manifest.tsv` and `run_summary.json` are emitted by the Rust binary itself, which makes the contract easier to reuse later in ECS / AWS Batch without requiring Nextflow-specific sidecar generation.
+`run_manifest.tsv` and `run_summary.json` are emitted by the Rust binary itself, which makes the contract easier to reuse later in ECS / AWS Batch without requiring Nextflow-specific sidecar generation. The JSON summary now also carries per-stage runtimes and CN-state counts, which is useful for large public dataset sweeps and post-run QC.
 
 After a larger sweep, aggregate all per-sample summaries with:
 

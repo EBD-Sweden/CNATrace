@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -83,6 +84,22 @@ fn resolve_run_outputs(
         Some(manifest_path),
         Some(summary_path),
     ))
+}
+
+fn cn_state_histogram(calls: &[io::CnCall]) -> [usize; 6] {
+    let mut hist = [0usize; 6];
+    for call in calls {
+        let idx = match call.cn_state {
+            i32::MIN..=0 => 0,
+            1 => 1,
+            2 => 2,
+            3 => 3,
+            4 => 4,
+            _ => 5,
+        };
+        hist[idx] += 1;
+    }
+    hist
 }
 
 /// Unified CNA detection from multi-omics coverage inputs.
@@ -326,7 +343,10 @@ fn main() -> Result<()> {
                 output_dir.as_deref(),
             )?;
 
+            let run_start = Instant::now();
+
             // Step 1: extract counts (format-aware)
+            let stage_start = Instant::now();
             let counts = if let Some(ref bam_path) = bam {
                 eprintln!("[1/4] Counting reads from BAM ({bin_size}-bp bins)…");
                 count::count_reads(bam_path, bin_size)?
@@ -339,20 +359,28 @@ fn main() -> Result<()> {
             } else {
                 anyhow::bail!("Provide exactly one of --bam, --cool, or --hic");
             };
+            let stage_count_s = stage_start.elapsed().as_secs_f64();
             eprintln!("      {} bins", counts.len());
 
             eprintln!("[2/4] GC correction (method: {})…", gc_method.name());
+            let stage_start = Instant::now();
             let corrected = gc_correct::gc_correct(&counts, &fasta, &gc_method)?;
+            let stage_correct_s = stage_start.elapsed().as_secs_f64();
 
             eprintln!("[3/4] CBS segmentation…");
+            let stage_start = Instant::now();
             let segments = segment::segment(&corrected)?;
+            let stage_segment_s = stage_start.elapsed().as_secs_f64();
             eprintln!("      {} segments", segments.len());
 
             eprintln!("[4/4] CN calling…");
+            let stage_start = Instant::now();
             let calls = call::call_cn(&segments)?;
+            let stage_call_s = stage_start.elapsed().as_secs_f64();
             io::write_cn_calls(profile_path.to_str().unwrap(), &calls)?;
 
             if let (Some(manifest_path), Some(summary_path)) = (manifest_path, summary_path) {
+                let cn_hist = cn_state_histogram(&calls);
                 let summary = RunSummary {
                     sample_id: sample_id.clone(),
                     input_type: input_type.to_string(),
@@ -366,6 +394,17 @@ fn main() -> Result<()> {
                     n_bins: counts.len(),
                     n_segments: segments.len(),
                     n_calls: calls.len(),
+                    runtime_total_s: run_start.elapsed().as_secs_f64(),
+                    stage_count_s,
+                    stage_correct_s,
+                    stage_segment_s,
+                    stage_call_s,
+                    cn_state_0: cn_hist[0],
+                    cn_state_1: cn_hist[1],
+                    cn_state_2: cn_hist[2],
+                    cn_state_3: cn_hist[3],
+                    cn_state_4: cn_hist[4],
+                    cn_state_5_plus: cn_hist[5],
                 };
                 io::write_run_manifest_tsv(manifest_path.to_str().unwrap(), &summary)?;
                 io::write_run_summary_json(summary_path.to_str().unwrap(), &summary)?;
@@ -519,5 +558,55 @@ mod tests {
         assert!(profile.ends_with("K562_WGS.cn_profile.tsv"));
         assert!(manifest.unwrap().ends_with("run_manifest.tsv"));
         assert!(summary.unwrap().ends_with("run_summary.json"));
+    }
+
+    #[test]
+    fn cn_state_histogram_buckets_states_as_expected() {
+        let calls = vec![
+            io::CnCall {
+                chrom: "chr1".into(),
+                start: 0,
+                end: 1,
+                log2_ratio: -2.0,
+                cn_state: 0,
+            },
+            io::CnCall {
+                chrom: "chr1".into(),
+                start: 1,
+                end: 2,
+                log2_ratio: -0.8,
+                cn_state: 1,
+            },
+            io::CnCall {
+                chrom: "chr1".into(),
+                start: 2,
+                end: 3,
+                log2_ratio: 0.0,
+                cn_state: 2,
+            },
+            io::CnCall {
+                chrom: "chr1".into(),
+                start: 3,
+                end: 4,
+                log2_ratio: 0.5,
+                cn_state: 3,
+            },
+            io::CnCall {
+                chrom: "chr1".into(),
+                start: 4,
+                end: 5,
+                log2_ratio: 1.0,
+                cn_state: 4,
+            },
+            io::CnCall {
+                chrom: "chr1".into(),
+                start: 5,
+                end: 6,
+                log2_ratio: 2.0,
+                cn_state: 6,
+            },
+        ];
+
+        assert_eq!(cn_state_histogram(&calls), [1, 1, 1, 1, 1, 1]);
     }
 }

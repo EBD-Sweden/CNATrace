@@ -159,6 +159,8 @@ fn run_hic_output_dir_writes_contract_files() {
     let summary_text = fs::read_to_string(summary).unwrap();
     assert!(summary_text.contains("\"sample_id\": \"test_hic\""));
     assert!(summary_text.contains("\"input_type\": \"hic\""));
+    assert!(summary_text.contains("\"runtime_total_s\":"));
+    assert!(summary_text.contains("\"cn_state_2\":"));
 }
 
 #[test]

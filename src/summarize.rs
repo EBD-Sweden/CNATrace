@@ -76,6 +76,17 @@ mod tests {
             n_bins: 2,
             n_segments: 1,
             n_calls: 1,
+            runtime_total_s: 1.23,
+            stage_count_s: 0.10,
+            stage_correct_s: 0.50,
+            stage_segment_s: 0.20,
+            stage_call_s: 0.05,
+            cn_state_0: 0,
+            cn_state_1: 0,
+            cn_state_2: 1,
+            cn_state_3: 0,
+            cn_state_4: 0,
+            cn_state_5_plus: 0,
         }
     }
 
