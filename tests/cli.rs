@@ -161,6 +161,69 @@ fn run_hic_output_dir_writes_contract_files() {
     assert!(summary_text.contains("\"input_type\": \"hic\""));
 }
 
+#[test]
+fn summarize_runs_aggregates_run_summary_files() {
+    let dir = tempdir().unwrap();
+    let results_dir = dir.path().join("results");
+    let sample_a = results_dir.join("sample_a");
+    let sample_b = results_dir.join("nested/sample_b");
+    fs::create_dir_all(&sample_a).unwrap();
+    fs::create_dir_all(&sample_b).unwrap();
+
+    fs::write(
+        sample_a.join("run_summary.json"),
+        r#"{
+  "sample_id": "sample_a",
+  "input_type": "bam",
+  "input_path": "/data/sample_a.bam",
+  "fasta": "/ref/hg38.fa",
+  "assay": "WGS",
+  "reference": "hg38",
+  "bin_size": 50000,
+  "method": "hmm",
+  "output_profile": "/results/sample_a/sample_a.cn_profile.tsv",
+  "n_bins": 10,
+  "n_segments": 2,
+  "n_calls": 2
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        sample_b.join("run_summary.json"),
+        r#"{
+  "sample_id": "sample_b",
+  "input_type": "hic",
+  "input_path": "/data/sample_b.hic",
+  "fasta": "/ref/hg38.fa",
+  "assay": "HiC",
+  "reference": "hg38",
+  "bin_size": 50000,
+  "method": "hmm",
+  "output_profile": "/results/sample_b/sample_b.cn_profile.tsv",
+  "n_bins": 12,
+  "n_segments": 3,
+  "n_calls": 3
+}"#,
+    )
+    .unwrap();
+
+    let out = results_dir.join("run_summaries.tsv");
+    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    cmd.args([
+        "summarize-runs",
+        "--results-dir",
+        results_dir.to_str().unwrap(),
+        "--output",
+        out.to_str().unwrap(),
+    ]);
+    cmd.assert().success();
+
+    let text = fs::read_to_string(out).unwrap();
+    assert!(text.contains("sample_id\tinput_type"));
+    assert!(text.contains("sample_a\tbam"));
+    assert!(text.contains("sample_b\thic"));
+}
+
 fn build_minimal_hic_file() -> NamedTempFile {
     let mut payload = Vec::new();
     payload.write_i32::<LittleEndian>(3).unwrap();

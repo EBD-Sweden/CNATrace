@@ -1,0 +1,106 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use csv::WriterBuilder;
+
+use crate::io::RunSummary;
+
+pub fn collect_run_summaries(results_dir: &str) -> Result<Vec<RunSummary>> {
+    let mut out = Vec::new();
+    collect_recursive(Path::new(results_dir), &mut out)?;
+    out.sort_by(|a, b| a.sample_id.cmp(&b.sample_id));
+    Ok(out)
+}
+
+fn collect_recursive(dir: &Path, out: &mut Vec<RunSummary>) -> Result<()> {
+    if !dir.exists() {
+        anyhow::bail!("results directory does not exist: {}", dir.display());
+    }
+
+    for entry in fs::read_dir(dir).with_context(|| format!("failed to read {}", dir.display()))? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            collect_recursive(&path, out)?;
+            continue;
+        }
+
+        if path.file_name().and_then(|s| s.to_str()) == Some("run_summary.json") {
+            let text = fs::read_to_string(&path)
+                .with_context(|| format!("failed to read {}", path.display()))?;
+            let summary: RunSummary = serde_json::from_str(&text)
+                .with_context(|| format!("failed to parse {}", path.display()))?;
+            out.push(summary);
+        }
+    }
+
+    Ok(())
+}
+
+pub fn write_run_summaries_tsv(path: &str, summaries: &[RunSummary]) -> Result<()> {
+    let mut wtr = WriterBuilder::new().delimiter(b'\t').from_path(path)?;
+    for summary in summaries {
+        wtr.serialize(summary)?;
+    }
+    wtr.flush()?;
+    Ok(())
+}
+
+pub fn write_run_summaries_json(path: &str, summaries: &[RunSummary]) -> Result<()> {
+    let text = serde_json::to_string_pretty(summaries)?;
+    fs::write(path, text)?;
+    Ok(())
+}
+
+pub fn default_summary_output(results_dir: &str) -> PathBuf {
+    Path::new(results_dir).join("run_summaries.tsv")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    fn summary(sample_id: &str) -> RunSummary {
+        RunSummary {
+            sample_id: sample_id.to_string(),
+            input_type: "bam".to_string(),
+            input_path: format!("/data/{sample_id}.bam"),
+            fasta: "/ref/hg38.fa".to_string(),
+            assay: Some("WGS".to_string()),
+            reference: Some("hg38".to_string()),
+            bin_size: 50_000,
+            method: "hmm".to_string(),
+            output_profile: format!("/results/{sample_id}/{sample_id}.cn_profile.tsv"),
+            n_bins: 2,
+            n_segments: 1,
+            n_calls: 1,
+        }
+    }
+
+    #[test]
+    fn collects_nested_run_summary_files() {
+        let dir = tempdir().unwrap();
+        let a_dir = dir.path().join("A");
+        let b_dir = dir.path().join("nested/B");
+        fs::create_dir_all(&a_dir).unwrap();
+        fs::create_dir_all(&b_dir).unwrap();
+
+        fs::write(
+            a_dir.join("run_summary.json"),
+            serde_json::to_string(&summary("A")).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            b_dir.join("run_summary.json"),
+            serde_json::to_string(&summary("B")).unwrap(),
+        )
+        .unwrap();
+
+        let summaries = collect_run_summaries(dir.path().to_str().unwrap()).unwrap();
+        assert_eq!(summaries.len(), 2);
+        assert_eq!(summaries[0].sample_id, "A");
+        assert_eq!(summaries[1].sample_id, "B");
+    }
+}

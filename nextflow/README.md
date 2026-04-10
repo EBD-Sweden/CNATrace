@@ -95,6 +95,14 @@ results/
 
 `run_manifest.tsv` and `run_summary.json` are emitted by the Rust binary itself, which makes the contract easier to reuse later in ECS / AWS Batch without requiring Nextflow-specific sidecar generation.
 
+After a larger sweep, aggregate all per-sample summaries with:
+
+```bash
+cnunify summarize-runs \
+  --results-dir /path/to/results \
+  --output /path/to/results/run_summaries.tsv
+```
+
 ## Profiles
 
 ### Local

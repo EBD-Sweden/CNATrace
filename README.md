@@ -61,6 +61,15 @@ This writes:
 - `results/K562_WGS/run_manifest.tsv`
 - `results/K562_WGS/run_summary.json`
 
+### Aggregate many run summaries after a batch sweep
+```bash
+cnunify summarize-runs \
+  --results-dir results \
+  --output results/run_summaries.tsv
+```
+
+This scans for nested `run_summary.json` files and writes a combined TSV (or JSON with `--format json`).
+
 ### `.cool` input
 ```bash
 cnunify run \

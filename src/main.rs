@@ -12,6 +12,7 @@ mod grid_search;
 mod hic;
 mod io;
 mod segment;
+mod summarize;
 
 use gc_correct::GcMethod;
 use io::RunSummary;
@@ -235,6 +236,18 @@ enum Commands {
         #[arg(long)]
         outdir: String,
     },
+
+    /// Aggregate per-sample run_summary.json files from a results tree.
+    SummarizeRuns {
+        #[arg(long)]
+        results_dir: String,
+        /// Optional output path. Defaults to <results_dir>/run_summaries.tsv
+        #[arg(long)]
+        output: Option<String>,
+        /// Output format: tsv | json
+        #[arg(long, default_value = "tsv")]
+        format: String,
+    },
 }
 
 /// Call the Python helper extractor script for helper-routed matrix inputs.
@@ -446,6 +459,33 @@ fn main() -> Result<()> {
             final_benchmark::run_final_benchmark(
                 &bam, &fasta, bin_size, &truth, &grid_best, &outdir,
             )?;
+        }
+
+        Commands::SummarizeRuns {
+            results_dir,
+            output,
+            format,
+        } => {
+            let summaries = summarize::collect_run_summaries(&results_dir)?;
+            let output_path = output
+                .map(PathBuf::from)
+                .unwrap_or_else(|| summarize::default_summary_output(&results_dir));
+
+            match format.as_str() {
+                "tsv" => {
+                    summarize::write_run_summaries_tsv(output_path.to_str().unwrap(), &summaries)?
+                }
+                "json" => {
+                    summarize::write_run_summaries_json(output_path.to_str().unwrap(), &summaries)?
+                }
+                other => anyhow::bail!("Unsupported --format '{}'. Use 'tsv' or 'json'", other),
+            }
+
+            eprintln!(
+                "Wrote {} run summaries → {}",
+                summaries.len(),
+                output_path.display()
+            );
         }
     }
 
