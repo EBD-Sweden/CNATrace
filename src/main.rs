@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
@@ -12,10 +14,74 @@ mod io;
 mod segment;
 
 use gc_correct::GcMethod;
+use io::RunSummary;
 
 fn ensure_positive_bin_size(bin_size: u64) -> Result<()> {
     anyhow::ensure!(bin_size > 0, "--bin-size must be > 0");
     Ok(())
+}
+
+fn infer_sample_id(input_path: &str) -> String {
+    let path = Path::new(input_path);
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(input_path);
+
+    if let Some(stripped) = file_name.strip_suffix(".sorted.bam") {
+        return stripped.to_string();
+    }
+    if let Some(stripped) = file_name.strip_suffix(".bam") {
+        return stripped.to_string();
+    }
+    if let Some(stripped) = file_name.strip_suffix(".mcool") {
+        return stripped.to_string();
+    }
+    if let Some(stripped) = file_name.strip_suffix(".cool") {
+        return stripped.to_string();
+    }
+    if let Some(stripped) = file_name.strip_suffix(".hic") {
+        return stripped.to_string();
+    }
+
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("sample")
+        .to_string()
+}
+
+fn resolve_run_outputs(
+    input_path: &str,
+    sample_id: Option<&str>,
+    output: Option<&str>,
+    output_dir: Option<&str>,
+) -> Result<(String, PathBuf, Option<PathBuf>, Option<PathBuf>)> {
+    anyhow::ensure!(
+        output.is_some() ^ output_dir.is_some(),
+        "Provide exactly one of --output or --output-dir"
+    );
+
+    let sample_id = sample_id
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| infer_sample_id(input_path));
+
+    if let Some(output) = output {
+        return Ok((sample_id, PathBuf::from(output), None, None));
+    }
+
+    let dir = PathBuf::from(output_dir.unwrap());
+    std::fs::create_dir_all(&dir)?;
+
+    let profile_path = dir.join(format!("{sample_id}.cn_profile.tsv"));
+    let manifest_path = dir.join("run_manifest.tsv");
+    let summary_path = dir.join("run_summary.json");
+
+    Ok((
+        sample_id,
+        profile_path,
+        Some(manifest_path),
+        Some(summary_path),
+    ))
 }
 
 /// Unified CNA detection from multi-omics coverage inputs.
@@ -44,8 +110,24 @@ enum Commands {
         fasta: String,
         #[arg(long, default_value = "50000")]
         bin_size: u64,
+        /// Direct output profile path
         #[arg(long)]
-        output: String,
+        output: Option<String>,
+        /// Per-sample output directory. When used, cnunify writes:
+        ///   <dir>/<sample_id>.cn_profile.tsv
+        ///   <dir>/run_manifest.tsv
+        ///   <dir>/run_summary.json
+        #[arg(long)]
+        output_dir: Option<String>,
+        /// Optional sample identifier. If omitted, inferred from input filename.
+        #[arg(long)]
+        sample_id: Option<String>,
+        /// Optional assay label for manifest/summary metadata (e.g. WGS, ATAC, HiC).
+        #[arg(long)]
+        assay: Option<String>,
+        /// Optional reference label for manifest/summary metadata (e.g. hg38, mm10).
+        #[arg(long)]
+        reference: Option<String>,
         /// GC correction method: loess | quantile | modal | markov | hmm
         #[arg(long, default_value = "loess")]
         method: String,
@@ -197,6 +279,10 @@ fn main() -> Result<()> {
             fasta,
             bin_size,
             output,
+            output_dir,
+            sample_id,
+            assay,
+            reference,
             method,
         } => {
             ensure_positive_bin_size(bin_size)?;
@@ -209,6 +295,23 @@ fn main() -> Result<()> {
                 input_count == 1,
                 "Provide exactly one of --bam, --cool, or --hic"
             );
+
+            let (input_type, input_path) = if let Some(ref bam_path) = bam {
+                ("bam", bam_path.as_str())
+            } else if let Some(ref cool_path) = cool {
+                ("cool", cool_path.as_str())
+            } else if let Some(ref hic_path) = hic {
+                ("hic", hic_path.as_str())
+            } else {
+                anyhow::bail!("Provide exactly one of --bam, --cool, or --hic");
+            };
+
+            let (sample_id, profile_path, manifest_path, summary_path) = resolve_run_outputs(
+                input_path,
+                sample_id.as_deref(),
+                output.as_deref(),
+                output_dir.as_deref(),
+            )?;
 
             // Step 1: extract counts (format-aware)
             let counts = if let Some(ref bam_path) = bam {
@@ -234,8 +337,28 @@ fn main() -> Result<()> {
 
             eprintln!("[4/4] CN calling…");
             let calls = call::call_cn(&segments)?;
-            io::write_cn_calls(&output, &calls)?;
-            eprintln!("Done → {output}");
+            io::write_cn_calls(profile_path.to_str().unwrap(), &calls)?;
+
+            if let (Some(manifest_path), Some(summary_path)) = (manifest_path, summary_path) {
+                let summary = RunSummary {
+                    sample_id: sample_id.clone(),
+                    input_type: input_type.to_string(),
+                    input_path: input_path.to_string(),
+                    fasta: fasta.clone(),
+                    assay,
+                    reference,
+                    bin_size,
+                    method: method.clone(),
+                    output_profile: profile_path.display().to_string(),
+                    n_bins: counts.len(),
+                    n_segments: segments.len(),
+                    n_calls: calls.len(),
+                };
+                io::write_run_manifest_tsv(manifest_path.to_str().unwrap(), &summary)?;
+                io::write_run_summary_json(summary_path.to_str().unwrap(), &summary)?;
+            }
+
+            eprintln!("Done → {}", profile_path.display());
         }
 
         Commands::Count {
@@ -327,4 +450,34 @@ fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn infer_sample_id_handles_common_extensions() {
+        assert_eq!(infer_sample_id("/tmp/K562_WGS.sorted.bam"), "K562_WGS");
+        assert_eq!(infer_sample_id("/tmp/sample.hic"), "sample");
+        assert_eq!(infer_sample_id("/tmp/sample.mcool"), "sample");
+    }
+
+    #[test]
+    fn resolve_run_outputs_supports_output_dir_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let outdir = dir.path().join("sample_out");
+        let (sample_id, profile, manifest, summary) = resolve_run_outputs(
+            "/tmp/K562_WGS.sorted.bam",
+            None,
+            None,
+            Some(outdir.to_str().unwrap()),
+        )
+        .unwrap();
+
+        assert_eq!(sample_id, "K562_WGS");
+        assert!(profile.ends_with("K562_WGS.cn_profile.tsv"));
+        assert!(manifest.unwrap().ends_with("run_manifest.tsv"));
+        assert!(summary.unwrap().ends_with("run_summary.json"));
+    }
 }

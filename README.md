@@ -17,6 +17,7 @@ The codebase is currently being hardened for paper-quality reproducibility:
 - unit tests on core segmentation / calling / IO / benchmark logic
 - CLI integration tests
 - safer CLI validation
+- structured per-sample output for Nextflow / ECS style orchestration
 - CI checks for Rust + Python helper scripts
 
 ## Build
@@ -42,6 +43,23 @@ cnunify run \
   --bin-size 50000 \
   --output sample_cn.tsv
 ```
+
+### Orchestration-friendly per-sample output directory
+```bash
+cnunify run \
+  --bam sample.bam \
+  --fasta hg38.fa \
+  --bin-size 50000 \
+  --sample-id K562_WGS \
+  --assay WGS \
+  --reference hg38 \
+  --output-dir results/K562_WGS
+```
+
+This writes:
+- `results/K562_WGS/K562_WGS.cn_profile.tsv`
+- `results/K562_WGS/run_manifest.tsv`
+- `results/K562_WGS/run_summary.json`
 
 ### `.cool` input
 ```bash

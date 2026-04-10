@@ -1,6 +1,8 @@
 use anyhow::Result;
 use csv::{ReaderBuilder, WriterBuilder};
 use serde::{Deserialize, Serialize};
+use std::fs::File;
+use std::io::Write;
 
 // ── shared data types ──────────────────────────────────────────────────────
 
@@ -37,6 +39,22 @@ pub struct CnCall {
     pub end: u64,
     pub log2_ratio: f64,
     pub cn_state: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunSummary {
+    pub sample_id: String,
+    pub input_type: String,
+    pub input_path: String,
+    pub fasta: String,
+    pub assay: Option<String>,
+    pub reference: Option<String>,
+    pub bin_size: u64,
+    pub method: String,
+    pub output_profile: String,
+    pub n_bins: usize,
+    pub n_segments: usize,
+    pub n_calls: usize,
 }
 
 // ── writers ───────────────────────────────────────────────────────────────
@@ -113,6 +131,44 @@ pub fn read_segments(path: &str) -> Result<Vec<Segment>> {
         out.push(result?);
     }
     Ok(out)
+}
+
+pub fn write_run_summary_json(path: &str, summary: &RunSummary) -> Result<()> {
+    let file = File::create(path)?;
+    serde_json::to_writer_pretty(file, summary)?;
+    Ok(())
+}
+
+pub fn write_run_manifest_tsv(path: &str, summary: &RunSummary) -> Result<()> {
+    let mut file = File::create(path)?;
+    writeln!(file, "field\tvalue")?;
+    writeln!(file, "sample_id\t{}", summary.sample_id)?;
+    writeln!(file, "input_type\t{}", summary.input_type)?;
+    writeln!(file, "input_path\t{}", summary.input_path)?;
+    writeln!(file, "fasta\t{}", summary.fasta)?;
+    writeln!(
+        file,
+        "assay\t{}",
+        summary
+            .assay
+            .clone()
+            .unwrap_or_else(|| "unknown".to_string())
+    )?;
+    writeln!(
+        file,
+        "reference\t{}",
+        summary
+            .reference
+            .clone()
+            .unwrap_or_else(|| "unknown".to_string())
+    )?;
+    writeln!(file, "bin_size\t{}", summary.bin_size)?;
+    writeln!(file, "method\t{}", summary.method)?;
+    writeln!(file, "output_profile\t{}", summary.output_profile)?;
+    writeln!(file, "n_bins\t{}", summary.n_bins)?;
+    writeln!(file, "n_segments\t{}", summary.n_segments)?;
+    writeln!(file, "n_calls\t{}", summary.n_calls)?;
+    Ok(())
 }
 
 #[cfg(test)]

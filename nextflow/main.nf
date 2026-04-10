@@ -127,26 +127,15 @@ process CNUNIFY_RUN {
             : "--cool ${input_file}"
 
     """
-    mkdir -p ${sample_id}
-
     cnunify run \
       ${inputArg} \
       --fasta ${fasta} \
       --bin-size ${bin_size} \
       --method ${method} \
-      --output ${sample_id}/${sample_id}.cn_profile.tsv
-
-    cat > ${sample_id}/run_manifest.tsv <<EOF
-field	value
-sample_id	${sample_id}
-input_type	${input_type}
-input_file	${input_file}
-assay	${assay}
-reference	${reference}
-fasta	${fasta}
-bin_size	${bin_size}
-method	${method}
-EOF
+      --sample-id ${sample_id} \
+      --assay ${assay} \
+      --reference ${reference} \
+      --output-dir ${sample_id}
     """
 }
 

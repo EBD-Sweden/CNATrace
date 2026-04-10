@@ -77,7 +77,7 @@ sample_hic	hic	/mnt/postgres-data/cnunify/hic/sample.hic	/mnt/postgres-data/cnun
 
 ## Output layout
 
-For each sample, Nextflow publishes a dedicated directory under `--outdir`:
+For each sample, Nextflow now calls `cnunify run --output-dir ...` directly, so the binary itself owns the per-sample artifact contract. Nextflow publishes a dedicated directory under `--outdir`:
 
 ```text
 results/
@@ -93,7 +93,7 @@ results/
 └── trace.txt
 ```
 
-`run_manifest.tsv` captures the effective inputs used for that sample, which helps when rerunning public datasets later on ECS/AWS Batch.
+`run_manifest.tsv` and `run_summary.json` are emitted by the Rust binary itself, which makes the contract easier to reuse later in ECS / AWS Batch without requiring Nextflow-specific sidecar generation.
 
 ## Profiles
 

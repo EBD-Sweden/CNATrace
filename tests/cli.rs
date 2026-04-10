@@ -1,8 +1,12 @@
 use std::fs;
+use std::io::Write;
 
 use assert_cmd::Command;
+use byteorder::{LittleEndian, WriteBytesExt};
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
 use predicates::prelude::*;
-use tempfile::tempdir;
+use tempfile::{tempdir, NamedTempFile};
 
 #[test]
 fn run_requires_exactly_one_input_source() {
@@ -107,4 +111,135 @@ fn segment_and_call_cli_round_trip_on_synthetic_data() {
     let content = fs::read_to_string(calls).unwrap();
     assert!(content.contains("cn_state"));
     assert!(content.contains("chr1"));
+}
+
+#[test]
+fn run_hic_output_dir_writes_contract_files() {
+    let dir = tempdir().unwrap();
+    let hic = build_minimal_hic_file();
+    let fasta = dir.path().join("mini.fa");
+    let output_dir = dir.path().join("sample_out");
+
+    fs::write(&fasta, ">chr1\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n").unwrap();
+
+    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    cmd.args([
+        "run",
+        "--hic",
+        hic.path().to_str().unwrap(),
+        "--fasta",
+        fasta.to_str().unwrap(),
+        "--bin-size",
+        "60",
+        "--method",
+        "hmm",
+        "--sample-id",
+        "test_hic",
+        "--assay",
+        "HiC",
+        "--reference",
+        "hg38",
+        "--output-dir",
+        output_dir.to_str().unwrap(),
+    ]);
+    cmd.assert().success();
+
+    let profile = output_dir.join("test_hic.cn_profile.tsv");
+    let manifest = output_dir.join("run_manifest.tsv");
+    let summary = output_dir.join("run_summary.json");
+
+    assert!(profile.exists());
+    assert!(manifest.exists());
+    assert!(summary.exists());
+
+    let manifest_text = fs::read_to_string(manifest).unwrap();
+    assert!(manifest_text.contains("sample_id\ttest_hic"));
+    assert!(manifest_text.contains("assay\tHiC"));
+
+    let summary_text = fs::read_to_string(summary).unwrap();
+    assert!(summary_text.contains("\"sample_id\": \"test_hic\""));
+    assert!(summary_text.contains("\"input_type\": \"hic\""));
+}
+
+fn build_minimal_hic_file() -> NamedTempFile {
+    let mut payload = Vec::new();
+    payload.write_i32::<LittleEndian>(3).unwrap();
+    payload.write_i32::<LittleEndian>(0).unwrap();
+    payload.write_i32::<LittleEndian>(0).unwrap();
+    payload.write_i8(0).unwrap();
+    payload.write_i8(1).unwrap();
+    payload.write_i16::<LittleEndian>(2).unwrap();
+    payload.write_i16::<LittleEndian>(0).unwrap();
+    payload.write_i16::<LittleEndian>(2).unwrap();
+    payload.write_i16::<LittleEndian>(0).unwrap();
+    payload.write_i16::<LittleEndian>(5).unwrap();
+    payload.write_i16::<LittleEndian>(1).unwrap();
+    payload.write_i16::<LittleEndian>(2).unwrap();
+    payload.write_i16::<LittleEndian>(1).unwrap();
+    payload.write_i16::<LittleEndian>(1).unwrap();
+    payload.write_i16::<LittleEndian>(1).unwrap();
+    payload.write_i16::<LittleEndian>(3).unwrap();
+
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&payload).unwrap();
+    let compressed_block = encoder.finish().unwrap();
+
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"HIC\0");
+    bytes.write_i32::<LittleEndian>(8).unwrap();
+    bytes.write_i64::<LittleEndian>(0).unwrap();
+    bytes.extend_from_slice(b"test\0");
+    bytes.write_i32::<LittleEndian>(0).unwrap();
+    bytes.write_i32::<LittleEndian>(1).unwrap();
+    bytes.extend_from_slice(b"chr1\0");
+    bytes.write_i32::<LittleEndian>(100).unwrap();
+    bytes.write_i32::<LittleEndian>(1).unwrap();
+    bytes.write_i32::<LittleEndian>(50).unwrap();
+
+    let master_index = bytes.len() as u64;
+
+    bytes.write_i32::<LittleEndian>(0).unwrap();
+    bytes.write_i32::<LittleEndian>(1).unwrap();
+    bytes.extend_from_slice(b"0_0\0");
+    let pair_offset_placeholder = bytes.len();
+    bytes.write_i64::<LittleEndian>(0).unwrap();
+    bytes.write_i32::<LittleEndian>(0).unwrap();
+
+    let pair_offset = bytes.len() as u64;
+    bytes.write_i32::<LittleEndian>(0).unwrap();
+    bytes.write_i32::<LittleEndian>(0).unwrap();
+    bytes.write_i32::<LittleEndian>(1).unwrap();
+    bytes.extend_from_slice(b"BP\0");
+    for _ in 0..5 {
+        bytes.write_i32::<LittleEndian>(0).unwrap();
+    }
+    bytes.write_i32::<LittleEndian>(50).unwrap();
+    bytes.write_i32::<LittleEndian>(2).unwrap();
+    bytes.write_i32::<LittleEndian>(2).unwrap();
+    bytes.write_i32::<LittleEndian>(1).unwrap();
+    bytes.write_i32::<LittleEndian>(0).unwrap();
+    let block_offset_placeholder = bytes.len();
+    bytes.write_i64::<LittleEndian>(0).unwrap();
+    bytes
+        .write_i32::<LittleEndian>(compressed_block.len() as i32)
+        .unwrap();
+
+    let block_offset = bytes.len() as u64;
+    bytes.extend_from_slice(&compressed_block);
+
+    {
+        let mut cur = std::io::Cursor::new(&mut bytes);
+        cur.set_position(4);
+        cur.write_i32::<LittleEndian>(8).unwrap();
+        cur.write_i64::<LittleEndian>(master_index as i64).unwrap();
+        cur.set_position(pair_offset_placeholder as u64);
+        cur.write_i64::<LittleEndian>(pair_offset as i64).unwrap();
+        cur.set_position(block_offset_placeholder as u64);
+        cur.write_i64::<LittleEndian>(block_offset as i64).unwrap();
+    }
+
+    let mut file = NamedTempFile::new().unwrap();
+    file.write_all(&bytes).unwrap();
+    file.flush().unwrap();
+    file
 }
