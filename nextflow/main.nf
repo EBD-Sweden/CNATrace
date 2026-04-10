@@ -31,9 +31,8 @@ params.help        = false
 def normalize_input_type(rawType) {
     def value = rawType?.toString()?.trim()?.toLowerCase()
     if (!value) error "samplesheet row missing input_type"
-    if (value == 'mcool') return 'cool'
-    if (!(value in ['bam', 'hic', 'cool'])) {
-        error "Unsupported input_type '${value}'. Supported values: bam, hic, cool"
+    if (!(value in ['bam', 'hic', 'cool', 'mcool'])) {
+        error "Unsupported input_type '${value}'. Supported values: bam, hic, cool, mcool"
     }
     return value
 }

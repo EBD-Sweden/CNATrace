@@ -3,14 +3,15 @@
 **Pipeline:** `count → GC-correct → segment → call`
 
 Same command works on WGS, ATAC-seq, RNA-seq and other BAM-derived coverage inputs.
-For matrix-style assays, `.hic` is now handled natively in Rust for raw cis-contact marginal extraction. `.cool` / `.mcool` support is still routed through the helper path for now.
+For matrix-style assays, both `.hic` and `.cool` / `.mcool` are now handled natively in Rust for raw contact marginal extraction.
 
 ## Support status
 
 | Input | Status | Notes |
 |---|---|---|
 | `.bam` | Supported | Primary path today |
-| `.cool` / `.mcool` | Supported | Helper path for 1D marginals |
+| `.cool` | Supported | Native Rust HDF5-backed reader for 1D marginals |
+| `.mcool` | Supported | Native Rust reader; selects closest resolution group |
 | `.hic` | Supported | Native Rust parser for raw cis-contact marginals |
 
 The codebase is currently being hardened for paper-quality reproducibility:
@@ -26,8 +27,8 @@ The codebase is currently being hardened for paper-quality reproducibility:
 # System deps (Ubuntu/Debian)
 sudo apt-get install -y clang libclang-dev libbz2-dev liblzma-dev zlib1g-dev samtools python3
 
-# Python helper deps (currently only needed for .cool/.mcool helper path)
-python3 -m pip install --user --break-system-packages cooler
+# Python helper deps (optional legacy/helper tooling only)
+# No Python is required for the mainline BAM / cool / mcool / hic runtime path.
 
 cargo build --release
 # binary at: target/release/cnunify
@@ -153,5 +154,5 @@ src/
 └── final_benchmark.rs  Best-params evaluation vs external truth
 
 scripts/
-└── extract_counts.py   Helper extraction for legacy/helper paths (`.cool` / `.bam`)
+└── extract_counts.py   Legacy/helper extraction utilities (not used by the native cool/hic mainline)
 ```

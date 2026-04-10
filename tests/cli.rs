@@ -114,6 +114,50 @@ fn segment_and_call_cli_round_trip_on_synthetic_data() {
 }
 
 #[test]
+fn run_cool_output_dir_writes_contract_files() {
+    let dir = tempdir().unwrap();
+    let cool = build_minimal_cool_file(false);
+    let fasta = dir.path().join("mini.fa");
+    let output_dir = dir.path().join("cool_out");
+
+    fs::write(&fasta, ">chr1\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n").unwrap();
+
+    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    cmd.args([
+        "run",
+        "--cool",
+        cool.path().to_str().unwrap(),
+        "--fasta",
+        fasta.to_str().unwrap(),
+        "--bin-size",
+        "50",
+        "--method",
+        "hmm",
+        "--sample-id",
+        "test_cool",
+        "--assay",
+        "HiC",
+        "--reference",
+        "hg38",
+        "--output-dir",
+        output_dir.to_str().unwrap(),
+    ]);
+    cmd.assert().success();
+
+    let profile = output_dir.join("test_cool.cn_profile.tsv");
+    let manifest = output_dir.join("run_manifest.tsv");
+    let summary = output_dir.join("run_summary.json");
+
+    assert!(profile.exists());
+    assert!(manifest.exists());
+    assert!(summary.exists());
+
+    let summary_text = fs::read_to_string(summary).unwrap();
+    assert!(summary_text.contains("\"sample_id\": \"test_cool\""));
+    assert!(summary_text.contains("\"input_type\": \"cool\""));
+}
+
+#[test]
 fn run_hic_output_dir_writes_contract_files() {
     let dir = tempdir().unwrap();
     let hic = build_minimal_hic_file();
@@ -224,6 +268,87 @@ fn summarize_runs_aggregates_run_summary_files() {
     assert!(text.contains("sample_id\tinput_type"));
     assert!(text.contains("sample_a\tbam"));
     assert!(text.contains("sample_b\thic"));
+}
+
+fn build_minimal_cool_file(as_mcool: bool) -> NamedTempFile {
+    use hdf5::types::{FixedAscii, VarLenUnicode};
+    use hdf5::File;
+    use std::str::FromStr;
+
+    let file = NamedTempFile::new().unwrap();
+    let h5 = File::create(file.path()).unwrap();
+
+    let group = if as_mcool {
+        let resolutions = h5.create_group("resolutions").unwrap();
+        resolutions.create_group("50").unwrap()
+    } else {
+        h5.group("/").unwrap()
+    };
+
+    group
+        .new_attr::<u64>()
+        .create("bin-size")
+        .unwrap()
+        .write_scalar(&50)
+        .unwrap();
+    let storage_mode = VarLenUnicode::from_str("symmetric-upper").unwrap();
+    group
+        .new_attr::<VarLenUnicode>()
+        .create("storage-mode")
+        .unwrap()
+        .write_scalar(&storage_mode)
+        .unwrap();
+
+    let chroms = group.create_group("chroms").unwrap();
+    chroms
+        .new_dataset_builder()
+        .with_data(&[FixedAscii::<4>::from_ascii("chr1").unwrap()])
+        .create("name")
+        .unwrap();
+    chroms
+        .new_dataset_builder()
+        .with_data(&[100u64])
+        .create("length")
+        .unwrap();
+
+    let bins = group.create_group("bins").unwrap();
+    bins.new_dataset_builder()
+        .with_data(&[0u32, 0u32])
+        .create("chrom")
+        .unwrap();
+    bins.new_dataset_builder()
+        .with_data(&[0u64, 50u64])
+        .create("start")
+        .unwrap();
+    bins.new_dataset_builder()
+        .with_data(&[50u64, 100u64])
+        .create("end")
+        .unwrap();
+
+    let pixels = group.create_group("pixels").unwrap();
+    pixels
+        .new_dataset_builder()
+        .with_data(&[0u64, 0u64, 1u64])
+        .chunk((3,))
+        .deflate(1)
+        .create("bin1_id")
+        .unwrap();
+    pixels
+        .new_dataset_builder()
+        .with_data(&[0u64, 1u64, 1u64])
+        .chunk((3,))
+        .deflate(1)
+        .create("bin2_id")
+        .unwrap();
+    pixels
+        .new_dataset_builder()
+        .with_data(&[5u32, 2u32, 3u32])
+        .chunk((3,))
+        .deflate(1)
+        .create("count")
+        .unwrap();
+
+    file
 }
 
 fn build_minimal_hic_file() -> NamedTempFile {

@@ -1,0 +1,332 @@
+use anyhow::{bail, Context, Result};
+use hdf5::types::{FixedAscii, TypeDescriptor as TD, VarLenAscii, VarLenUnicode};
+use hdf5::{File, Group};
+
+use crate::io::BinCount;
+
+pub fn read_cool_counts(path: &str, target_bin_size: u64) -> Result<Vec<BinCount>> {
+    anyhow::ensure!(target_bin_size > 0, "bin_size must be > 0");
+
+    let file = File::open(path).with_context(|| format!("failed to open cooler file: {path}"))?;
+    if file.link_exists("chroms") && file.link_exists("bins") && file.link_exists("pixels") {
+        read_cool_group_counts(&file)
+    } else if file.link_exists("resolutions") {
+        let group = select_mcool_group(&file, target_bin_size)?;
+        read_cool_group_counts(&group)
+    } else {
+        bail!("file is neither a standard .cool root nor an .mcool /resolutions container")
+    }
+}
+
+fn select_mcool_group(file: &File, target_bin_size: u64) -> Result<Group> {
+    let resolutions = file
+        .group("resolutions")
+        .context(".mcool file missing /resolutions group")?;
+    let member_names = resolutions.member_names()?;
+    let mut parsed = Vec::new();
+    for name in member_names {
+        if let Ok(value) = name.parse::<u64>() {
+            parsed.push((value, name));
+        }
+    }
+    let (_, selected_name) = parsed
+        .into_iter()
+        .min_by_key(|(value, _)| value.abs_diff(target_bin_size))
+        .context(".mcool file has no numeric resolution groups")?;
+    eprintln!("[cool] Using .mcool resolution {}bp", selected_name);
+    resolutions.group(&selected_name).with_context(|| {
+        format!(
+            "failed to open selected .mcool resolution group: {}",
+            selected_name
+        )
+    })
+}
+
+fn read_cool_group_counts(group: &Group) -> Result<Vec<BinCount>> {
+    let storage_mode =
+        read_attr_string(group, "storage-mode").unwrap_or_else(|_| "symmetric-upper".to_string());
+    if storage_mode != "symmetric-upper" {
+        bail!(
+            "Unsupported cooler storage-mode '{}'; only 'symmetric-upper' is supported natively right now",
+            storage_mode
+        );
+    }
+
+    let chrom_names = read_string_dataset(&group.dataset("chroms/name")?)?;
+    let chrom_lengths = read_u64_dataset(&group.dataset("chroms/length")?)?;
+    let bin_chrom = read_u32_dataset(&group.dataset("bins/chrom")?)?;
+    let bin_start = read_u64_dataset(&group.dataset("bins/start")?)?;
+    let bin_end = read_u64_dataset(&group.dataset("bins/end")?)?;
+    let pixel_bin1 = read_u64_dataset(&group.dataset("pixels/bin1_id")?)?;
+    let pixel_bin2 = read_u64_dataset(&group.dataset("pixels/bin2_id")?)?;
+    let pixel_count = read_f64_dataset(&group.dataset("pixels/count")?)?;
+
+    anyhow::ensure!(
+        bin_chrom.len() == bin_start.len() && bin_start.len() == bin_end.len(),
+        "cooler bins datasets have mismatched lengths"
+    );
+    anyhow::ensure!(
+        pixel_bin1.len() == pixel_bin2.len() && pixel_bin2.len() == pixel_count.len(),
+        "cooler pixel datasets have mismatched lengths"
+    );
+
+    let mut marginals = vec![0.0_f64; bin_start.len()];
+    for ((&bin1, &bin2), &count) in pixel_bin1.iter().zip(&pixel_bin2).zip(&pixel_count) {
+        let i = bin1 as usize;
+        let j = bin2 as usize;
+        anyhow::ensure!(
+            i < marginals.len() && j < marginals.len(),
+            "pixel bin index out of bounds"
+        );
+        marginals[i] += count;
+        marginals[j] += count;
+        if i == j {
+            marginals[i] -= count;
+        }
+    }
+
+    let mut out = Vec::with_capacity(bin_start.len());
+    for idx in 0..bin_start.len() {
+        let chrom_idx = bin_chrom[idx] as usize;
+        let chrom = chrom_names
+            .get(chrom_idx)
+            .with_context(|| {
+                format!(
+                    "bin {} references unknown chromosome index {}",
+                    idx, chrom_idx
+                )
+            })?
+            .clone();
+        let _chrom_len = chrom_lengths
+            .get(chrom_idx)
+            .with_context(|| format!("chromosome length missing for index {}", chrom_idx))?;
+        out.push(BinCount {
+            chrom,
+            start: bin_start[idx],
+            end: bin_end[idx],
+            count: marginals[idx].max(0.0).round() as u64,
+            gc: 0.0,
+        });
+    }
+
+    Ok(out)
+}
+
+fn read_attr_string(group: &Group, name: &str) -> Result<String> {
+    let attr = group.attr(name)?;
+    if let Ok(value) = attr.as_reader().read_scalar::<VarLenUnicode>() {
+        return Ok(value.as_str().to_string());
+    }
+    if let Ok(value) = attr.as_reader().read_scalar::<VarLenAscii>() {
+        return Ok(value.as_str().to_string());
+    }
+    bail!(
+        "failed to read string attribute '{}{}'",
+        group.name(),
+        format!("/{}", name)
+    )
+}
+
+fn read_string_dataset(ds: &hdf5::Dataset) -> Result<Vec<String>> {
+    if let Ok(values) = ds.read_1d::<VarLenUnicode>() {
+        return Ok(values.iter().map(|v| v.as_str().to_string()).collect());
+    }
+    if let Ok(values) = ds.read_1d::<VarLenAscii>() {
+        return Ok(values.iter().map(|v| v.as_str().to_string()).collect());
+    }
+    match ds.dtype()?.to_descriptor()? {
+        TD::FixedAscii(size) => read_fixed_ascii_strings(ds, size),
+        TD::FixedUnicode(size) => {
+            bail!(
+                "fixed unicode string datasets of size {} are not yet supported",
+                size
+            )
+        }
+        other => bail!("unsupported string dataset type: {:?}", other),
+    }
+}
+
+fn read_fixed_ascii_strings(ds: &hdf5::Dataset, size: usize) -> Result<Vec<String>> {
+    macro_rules! read_fixed {
+        ($n:expr) => {{
+            let arr = ds.read_1d::<FixedAscii<$n>>()?;
+            return Ok(arr.iter().map(|v| v.as_str().to_string()).collect());
+        }};
+    }
+    match size {
+        1 => read_fixed!(1),
+        2 => read_fixed!(2),
+        3 => read_fixed!(3),
+        4 => read_fixed!(4),
+        5 => read_fixed!(5),
+        6 => read_fixed!(6),
+        7 => read_fixed!(7),
+        8 => read_fixed!(8),
+        9 => read_fixed!(9),
+        10 => read_fixed!(10),
+        11 => read_fixed!(11),
+        12 => read_fixed!(12),
+        13 => read_fixed!(13),
+        14 => read_fixed!(14),
+        15 => read_fixed!(15),
+        16 => read_fixed!(16),
+        32 => read_fixed!(32),
+        64 => read_fixed!(64),
+        other => bail!("unsupported fixed ascii string width {}", other),
+    }
+}
+
+fn read_u64_dataset(ds: &hdf5::Dataset) -> Result<Vec<u64>> {
+    if let Ok(values) = ds.read_1d::<u64>() {
+        return Ok(values.to_vec());
+    }
+    if let Ok(values) = ds.read_1d::<i64>() {
+        return values
+            .iter()
+            .map(|&v| u64::try_from(v).context("negative value in integer dataset"))
+            .collect();
+    }
+    if let Ok(values) = ds.read_1d::<u32>() {
+        return Ok(values.iter().map(|&v| v as u64).collect());
+    }
+    if let Ok(values) = ds.read_1d::<i32>() {
+        return values
+            .iter()
+            .map(|&v| u64::try_from(v).context("negative value in integer dataset"))
+            .collect();
+    }
+    bail!("unsupported integer dataset type for {}", ds.name());
+}
+
+fn read_u32_dataset(ds: &hdf5::Dataset) -> Result<Vec<u32>> {
+    if let Ok(values) = ds.read_1d::<u32>() {
+        return Ok(values.to_vec());
+    }
+    if let Ok(values) = ds.read_1d::<i32>() {
+        return values
+            .iter()
+            .map(|&v| u32::try_from(v).context("negative value in chrom index dataset"))
+            .collect();
+    }
+    if let Ok(values) = ds.read_1d::<u64>() {
+        return values
+            .iter()
+            .map(|&v| u32::try_from(v).context("chrom index does not fit in u32"))
+            .collect();
+    }
+    bail!("unsupported chrom index dataset type for {}", ds.name());
+}
+
+fn read_f64_dataset(ds: &hdf5::Dataset) -> Result<Vec<f64>> {
+    if let Ok(values) = ds.read_1d::<f64>() {
+        return Ok(values.to_vec());
+    }
+    if let Ok(values) = ds.read_1d::<f32>() {
+        return Ok(values.iter().map(|&v| v as f64).collect());
+    }
+    if let Ok(values) = ds.read_1d::<u32>() {
+        return Ok(values.iter().map(|&v| v as f64).collect());
+    }
+    if let Ok(values) = ds.read_1d::<i32>() {
+        return Ok(values.iter().map(|&v| v as f64).collect());
+    }
+    if let Ok(values) = ds.read_1d::<u64>() {
+        return Ok(values.iter().map(|&v| v as f64).collect());
+    }
+    bail!("unsupported count dataset type for {}", ds.name());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hdf5::types::{FixedAscii, VarLenUnicode};
+    use std::str::FromStr;
+    use tempfile::NamedTempFile;
+
+    #[test]
+    fn reads_minimal_cool_counts() {
+        let file = build_minimal_cool(false).unwrap();
+        let counts = read_cool_counts(file.path().to_str().unwrap(), 50).unwrap();
+
+        assert_eq!(counts.len(), 2);
+        assert_eq!(counts[0].chrom, "chr1");
+        assert_eq!(counts[0].start, 0);
+        assert_eq!(counts[0].end, 50);
+        assert_eq!(counts[0].count, 7);
+        assert_eq!(counts[1].count, 5);
+    }
+
+    #[test]
+    fn reads_minimal_mcool_counts() {
+        let file = build_minimal_cool(true).unwrap();
+        let counts = read_cool_counts(file.path().to_str().unwrap(), 60).unwrap();
+        assert_eq!(counts.len(), 2);
+        assert_eq!(counts[0].count, 7);
+        assert_eq!(counts[1].count, 5);
+    }
+
+    fn build_minimal_cool(as_mcool: bool) -> Result<NamedTempFile> {
+        let file = NamedTempFile::new()?;
+        let h5 = File::create(file.path())?;
+
+        let group = if as_mcool {
+            let resolutions = h5.create_group("resolutions")?;
+            resolutions.create_group("50")?
+        } else {
+            h5.group("/")?
+        };
+
+        group
+            .new_attr::<u64>()
+            .create("bin-size")?
+            .write_scalar(&50)?;
+        let storage_mode = VarLenUnicode::from_str("symmetric-upper").unwrap();
+        group
+            .new_attr::<VarLenUnicode>()
+            .create("storage-mode")?
+            .write_scalar(&storage_mode)?;
+
+        let chroms = group.create_group("chroms")?;
+        chroms
+            .new_dataset_builder()
+            .with_data(&[FixedAscii::<4>::from_ascii("chr1").unwrap()])
+            .create("name")?;
+        chroms
+            .new_dataset_builder()
+            .with_data(&[100u64])
+            .create("length")?;
+
+        let bins = group.create_group("bins")?;
+        bins.new_dataset_builder()
+            .with_data(&[0u32, 0u32])
+            .create("chrom")?;
+        bins.new_dataset_builder()
+            .with_data(&[0u64, 50u64])
+            .create("start")?;
+        bins.new_dataset_builder()
+            .with_data(&[50u64, 100u64])
+            .create("end")?;
+
+        let pixels = group.create_group("pixels")?;
+        pixels
+            .new_dataset_builder()
+            .with_data(&[0u64, 0u64, 1u64])
+            .chunk((3,))
+            .deflate(1)
+            .create("bin1_id")?;
+        pixels
+            .new_dataset_builder()
+            .with_data(&[0u64, 1u64, 1u64])
+            .chunk((3,))
+            .deflate(1)
+            .create("bin2_id")?;
+        pixels
+            .new_dataset_builder()
+            .with_data(&[5u32, 2u32, 3u32])
+            .chunk((3,))
+            .deflate(1)
+            .create("count")?;
+
+        Ok(file)
+    }
+}

@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 
 mod benchmark;
 mod call;
+mod cool;
 mod count;
 mod final_benchmark;
 mod gc_correct;
@@ -267,36 +268,6 @@ enum Commands {
     },
 }
 
-/// Call the Python helper extractor script for helper-routed matrix inputs.
-/// The temporary output file is managed internally so callers never need to
-/// care about temp paths or cleanup.
-fn extract_helper_counts(path: &str, bin_size: u64, fmt: &str) -> Result<Vec<io::BinCount>> {
-    use std::process::Command;
-    use tempfile::NamedTempFile;
-
-    let tmp = NamedTempFile::new()?;
-    let tmp_path = tmp.path().to_path_buf();
-    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/extract_counts.py");
-
-    let status = Command::new("python3")
-        .arg(&script)
-        .arg("--input")
-        .arg(path)
-        .arg("--bin-size")
-        .arg(bin_size.to_string())
-        .arg("--format")
-        .arg(fmt)
-        .arg("--output")
-        .arg(&tmp_path)
-        .status()?;
-
-    if !status.success() {
-        anyhow::bail!("extract_counts.py failed for {}", path);
-    }
-    let counts = io::read_bin_counts(tmp_path.to_str().unwrap())?;
-    Ok(counts)
-}
-
 fn main() -> Result<()> {
     env_logger::init();
     let cli = Cli::parse();
@@ -352,7 +323,7 @@ fn main() -> Result<()> {
                 count::count_reads(bam_path, bin_size)?
             } else if let Some(ref cool_path) = cool {
                 eprintln!("[1/4] Extracting 1D marginals from .cool ({bin_size}-bp bins)…");
-                extract_helper_counts(cool_path, bin_size, "cool")?
+                cool::read_cool_counts(cool_path, bin_size)?
             } else if let Some(ref hic_path) = hic {
                 eprintln!("[1/4] Extracting 1D marginals from .hic ({bin_size}-bp bins)…");
                 hic::read_hic_counts(hic_path, bin_size)?

@@ -140,7 +140,7 @@ Old model:
 
 Current model:
 - manifest-driven
-- mixed `bam` / `hic` / `cool` samples
+- mixed `bam` / `hic` / `cool` / `mcool` samples
 - explicit per-sample metadata
 - isolated work dirs and retries
 - much easier to map onto public dataset sweeps and cloud execution
