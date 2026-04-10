@@ -1,0 +1,125 @@
+# cnunify — Minimal CNA Detection from Multi-Omics Coverage Tracks
+
+**Pipeline:** `count → GC-correct → segment → call`
+
+Same command works on WGS, ATAC-seq, RNA-seq and other BAM-derived coverage inputs.
+For matrix-style assays, `.hic` is now handled natively in Rust for raw cis-contact marginal extraction. `.cool` / `.mcool` support is still routed through the helper path for now.
+
+## Support status
+
+| Input | Status | Notes |
+|---|---|---|
+| `.bam` | Supported | Primary path today |
+| `.cool` / `.mcool` | Supported | Helper path for 1D marginals |
+| `.hic` | Supported | Native Rust parser for raw cis-contact marginals |
+
+The codebase is currently being hardened for paper-quality reproducibility:
+- unit tests on core segmentation / calling / IO / benchmark logic
+- CLI integration tests
+- safer CLI validation
+- CI checks for Rust + Python helper scripts
+
+## Build
+
+```bash
+# System deps (Ubuntu/Debian)
+sudo apt-get install -y clang libclang-dev libbz2-dev liblzma-dev zlib1g-dev samtools python3
+
+# Python helper deps (currently only needed for .cool/.mcool helper path)
+python3 -m pip install --user --break-system-packages cooler
+
+cargo build --release
+# binary at: target/release/cnunify
+```
+
+## Usage
+
+### Full pipeline (one shot)
+```bash
+cnunify run \
+  --bam sample.bam \
+  --fasta hg38.fa \
+  --bin-size 50000 \
+  --output sample_cn.tsv
+```
+
+### `.cool` input
+```bash
+cnunify run \
+  --cool sample.cool \
+  --fasta hg38.fa \
+  --bin-size 50000 \
+  --output sample_cn.tsv
+```
+
+### `.hic` input
+```bash
+cnunify run \
+  --hic sample.hic \
+  --fasta hg38.fa \
+  --bin-size 50000 \
+  --output sample_cn.tsv
+```
+
+### Step by step
+```bash
+cnunify count   --bam sample.bam --bin-size 50000 --output counts.tsv
+cnunify correct --counts counts.tsv --fasta hg38.fa --output corrected.tsv
+cnunify segment --corrected corrected.tsv --output segments.tsv
+cnunify call    --segments segments.tsv --output cn_profile.tsv
+```
+
+## Output format
+
+```text
+chrom  start      end        log2_ratio  cn_state
+chr1   0          12500000   0.010       2
+chr1   12500000   34000000   0.550       3
+chr1   34000000   35500000   -0.980      1
+```
+
+## CN state thresholds (CNVkit defaults)
+
+| log2 ratio | CN state |
+|---|---|
+| < −1.10 | 0 (homozygous deletion) |
+| < −0.40 | 1 (het deletion) |
+| ≤ 0.30 | 2 (diploid) |
+| ≤ 0.85 | 3 (single gain) |
+| ≤ 1.30 | 4 (two-copy gain) |
+| > 1.30 | 5+ (amplification) |
+
+## Validation plan
+
+1. **Round 1** — Run on WGS BAMs, compare to CNVkit ground truth
+2. **Round 2** — Run same command on ATAC-seq / Hi-C / RNA-contact / RNA-seq BAMs
+3. **Round 3** — Add corrections only where data shows a specific problem
+
+## Development checks
+
+```bash
+make ci
+```
+
+This runs:
+- Python syntax checks for helper/viewer scripts
+- Rust formatting / check / tests
+- Python unit tests for format extraction helpers
+
+## Architecture
+
+```text
+src/
+├── main.rs             CLI (run / count / correct / segment / call / benchmark)
+├── io.rs               Shared types + TSV I/O
+├── count.rs            Step 1 — read counting per bin (rust-htslib)
+├── gc_correct.rs       Step 2 — GC correction methods + shared utilities
+├── segment.rs          Step 3 — deterministic CBS segmentation
+├── call.rs             Step 4 — discrete CN state assignment
+├── benchmark.rs        Bin-level benchmark metrics
+├── grid_search.rs      Parameter sweeps
+└── final_benchmark.rs  Best-params evaluation vs external truth
+
+scripts/
+└── extract_counts.py   Helper extraction for legacy/helper paths (`.cool` / `.bam`)
+```

@@ -1,0 +1,26 @@
+# ── Build stage ───────────────────────────────────────────────────────────────
+FROM rust:1.77-slim AS builder
+
+RUN apt-get update && apt-get install -y \
+    clang libclang-dev \
+    libbz2-dev liblzma-dev zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
+COPY Cargo.toml ./
+COPY src/ src/
+
+RUN cargo build --release
+
+# ── Runtime stage ─────────────────────────────────────────────────────────────
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y \
+    libbz2-1.0 liblzma5 zlib1g \
+    samtools \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /build/target/release/cnunify /usr/local/bin/cnunify
+
+ENTRYPOINT ["cnunify"]
+CMD ["--help"]
