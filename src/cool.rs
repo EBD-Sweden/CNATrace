@@ -57,6 +57,11 @@ fn read_cool_group_counts(group: &Group) -> Result<Vec<BinCount>> {
     let bin_chrom = read_u32_dataset(&group.dataset("bins/chrom")?)?;
     let bin_start = read_u64_dataset(&group.dataset("bins/start")?)?;
     let bin_end = read_u64_dataset(&group.dataset("bins/end")?)?;
+    let bin_weight = if group.link_exists("bins/weight") {
+        Some(read_f64_dataset(&group.dataset("bins/weight")?)?)
+    } else {
+        None
+    };
     let pixel_bin1 = read_u64_dataset(&group.dataset("pixels/bin1_id")?)?;
     let pixel_bin2 = read_u64_dataset(&group.dataset("pixels/bin2_id")?)?;
     let pixel_count = read_f64_dataset(&group.dataset("pixels/count")?)?;
@@ -70,20 +75,25 @@ fn read_cool_group_counts(group: &Group) -> Result<Vec<BinCount>> {
         "cooler pixel datasets have mismatched lengths"
     );
 
-    let mut marginals = vec![0.0_f64; bin_start.len()];
-    for ((&bin1, &bin2), &count) in pixel_bin1.iter().zip(&pixel_bin2).zip(&pixel_count) {
-        let i = bin1 as usize;
-        let j = bin2 as usize;
+    if let Some(weights) = bin_weight.as_ref() {
         anyhow::ensure!(
-            i < marginals.len() && j < marginals.len(),
-            "pixel bin index out of bounds"
+            weights.len() == bin_start.len(),
+            "cooler weight dataset length does not match bins"
         );
-        marginals[i] += count;
-        marginals[j] += count;
-        if i == j {
-            marginals[i] -= count;
-        }
     }
+
+    let (marginals, count_scale) = if let Some(weights) = bin_weight.as_ref() {
+        eprintln!("[cool] Using cis-only balanced observed/expected normalization before 1D marginals");
+        (
+            build_balanced_oe_marginals(&bin_chrom, weights, &pixel_bin1, &pixel_bin2, &pixel_count)?,
+            1000.0,
+        )
+    } else {
+        (
+            build_raw_marginals(&bin_start, &pixel_bin1, &pixel_bin2, &pixel_count)?,
+            1.0,
+        )
+    };
 
     let mut out = Vec::with_capacity(bin_start.len());
     for idx in 0..bin_start.len() {
@@ -100,16 +110,148 @@ fn read_cool_group_counts(group: &Group) -> Result<Vec<BinCount>> {
         let _chrom_len = chrom_lengths
             .get(chrom_idx)
             .with_context(|| format!("chromosome length missing for index {}", chrom_idx))?;
+        let scaled = (marginals[idx].max(0.0) * count_scale).round();
         out.push(BinCount {
             chrom,
             start: bin_start[idx],
             end: bin_end[idx],
-            count: marginals[idx].max(0.0).round() as u64,
+            count: scaled.max(0.0) as u64,
             gc: 0.0,
         });
     }
 
     Ok(out)
+}
+
+fn build_raw_marginals(
+    bin_start: &[u64],
+    pixel_bin1: &[u64],
+    pixel_bin2: &[u64],
+    pixel_count: &[f64],
+) -> Result<Vec<f64>> {
+    let mut marginals = vec![0.0_f64; bin_start.len()];
+    for ((&bin1, &bin2), &count) in pixel_bin1.iter().zip(pixel_bin2).zip(pixel_count) {
+        let i = bin1 as usize;
+        let j = bin2 as usize;
+        anyhow::ensure!(
+            i < marginals.len() && j < marginals.len(),
+            "pixel bin index out of bounds"
+        );
+        marginals[i] += count;
+        marginals[j] += count;
+        if i == j {
+            marginals[i] -= count;
+        }
+    }
+    Ok(marginals)
+}
+
+fn build_balanced_oe_marginals(
+    bin_chrom: &[u32],
+    weights: &[f64],
+    pixel_bin1: &[u64],
+    pixel_bin2: &[u64],
+    pixel_count: &[f64],
+) -> Result<Vec<f64>> {
+    let n_bins = bin_chrom.len();
+    let valid: Vec<bool> = weights.iter().map(|w| w.is_finite() && *w > 0.0).collect();
+
+    let mut chrom_ranges: Vec<(usize, usize)> = Vec::new();
+    if n_bins > 0 {
+        let mut start = 0usize;
+        for idx in 1..=n_bins {
+            if idx == n_bins || bin_chrom[idx] != bin_chrom[start] {
+                chrom_ranges.push((start, idx));
+                start = idx;
+            }
+        }
+    }
+
+    let mut chrom_lookup = vec![0usize; n_bins];
+    for (chrom_idx, &(start, end)) in chrom_ranges.iter().enumerate() {
+        for idx in start..end {
+            chrom_lookup[idx] = chrom_idx;
+        }
+    }
+
+    let mut distance_sum: Vec<Vec<f64>> = chrom_ranges
+        .iter()
+        .map(|(start, end)| vec![0.0; end - start])
+        .collect();
+
+    for ((&bin1, &bin2), &count) in pixel_bin1.iter().zip(pixel_bin2).zip(pixel_count) {
+        let i = bin1 as usize;
+        let j = bin2 as usize;
+        anyhow::ensure!(i < n_bins && j < n_bins, "pixel bin index out of bounds");
+        if bin_chrom[i] != bin_chrom[j] || !valid[i] || !valid[j] {
+            continue;
+        }
+        let chrom_idx = chrom_lookup[i];
+        let dist = i.abs_diff(j);
+        let balanced = count * weights[i] * weights[j];
+        distance_sum[chrom_idx][dist] += balanced.max(0.0);
+    }
+
+    let mut valid_pairs: Vec<Vec<u64>> = Vec::with_capacity(chrom_ranges.len());
+    for (start, end) in &chrom_ranges {
+        let n = end - start;
+        let chrom_valid = &valid[*start..*end];
+        let mut counts = vec![0u64; n];
+        for dist in 0..n {
+            let mut total = 0u64;
+            for i in 0..(n - dist) {
+                if chrom_valid[i] && chrom_valid[i + dist] {
+                    total += 1;
+                }
+            }
+            counts[dist] = total;
+        }
+        valid_pairs.push(counts);
+    }
+
+    let mut expected: Vec<Vec<f64>> = distance_sum
+        .iter()
+        .zip(&valid_pairs)
+        .map(|(sums, pairs)| {
+            sums.iter()
+                .zip(pairs)
+                .map(|(&sum, &n)| if n > 0 { sum / (n as f64) } else { 0.0 })
+                .collect()
+        })
+        .collect();
+
+    for exp in &mut expected {
+        let mut last = 0.0;
+        for value in exp.iter_mut() {
+            if *value > 0.0 {
+                last = *value;
+            } else if last > 0.0 {
+                *value = last;
+            }
+        }
+    }
+
+    let mut marginals = vec![0.0_f64; n_bins];
+    for ((&bin1, &bin2), &count) in pixel_bin1.iter().zip(pixel_bin2).zip(pixel_count) {
+        let i = bin1 as usize;
+        let j = bin2 as usize;
+        if bin_chrom[i] != bin_chrom[j] || !valid[i] || !valid[j] {
+            continue;
+        }
+        let chrom_idx = chrom_lookup[i];
+        let dist = i.abs_diff(j);
+        let exp = expected[chrom_idx][dist];
+        if exp <= 0.0 {
+            continue;
+        }
+        let oe = (count * weights[i] * weights[j]) / exp;
+        marginals[i] += oe;
+        if i != j {
+            marginals[j] += oe;
+        }
+    }
+
+    Ok(marginals)
 }
 
 fn read_attr_string(group: &Group, name: &str) -> Result<String> {
@@ -265,6 +407,16 @@ mod tests {
         assert_eq!(counts[1].count, 5);
     }
 
+    #[test]
+    fn uses_balanced_observed_expected_when_weights_present() {
+        let file = build_weighted_cool().unwrap();
+        let counts = read_cool_counts(file.path().to_str().unwrap(), 50).unwrap();
+
+        assert_eq!(counts.len(), 2);
+        assert_eq!(counts[0].count, 2250);
+        assert_eq!(counts[1].count, 1750);
+    }
+
     fn build_minimal_cool(as_mcool: bool) -> Result<NamedTempFile> {
         let file = NamedTempFile::new()?;
         let h5 = File::create(file.path())?;
@@ -306,6 +458,68 @@ mod tests {
         bins.new_dataset_builder()
             .with_data(&[50u64, 100u64])
             .create("end")?;
+
+        let pixels = group.create_group("pixels")?;
+        pixels
+            .new_dataset_builder()
+            .with_data(&[0u64, 0u64, 1u64])
+            .chunk((3,))
+            .deflate(1)
+            .create("bin1_id")?;
+        pixels
+            .new_dataset_builder()
+            .with_data(&[0u64, 1u64, 1u64])
+            .chunk((3,))
+            .deflate(1)
+            .create("bin2_id")?;
+        pixels
+            .new_dataset_builder()
+            .with_data(&[5u32, 2u32, 3u32])
+            .chunk((3,))
+            .deflate(1)
+            .create("count")?;
+
+        Ok(file)
+    }
+
+    fn build_weighted_cool() -> Result<NamedTempFile> {
+        let file = NamedTempFile::new()?;
+        let h5 = File::create(file.path())?;
+        let group = h5.group("/")?;
+
+        group
+            .new_attr::<u64>()
+            .create("bin-size")?
+            .write_scalar(&50)?;
+        let storage_mode = VarLenUnicode::from_str("symmetric-upper").unwrap();
+        group
+            .new_attr::<VarLenUnicode>()
+            .create("storage-mode")?
+            .write_scalar(&storage_mode)?;
+
+        let chroms = group.create_group("chroms")?;
+        chroms
+            .new_dataset_builder()
+            .with_data(&[FixedAscii::<4>::from_ascii("chr1").unwrap()])
+            .create("name")?;
+        chroms
+            .new_dataset_builder()
+            .with_data(&[100u64])
+            .create("length")?;
+
+        let bins = group.create_group("bins")?;
+        bins.new_dataset_builder()
+            .with_data(&[0u32, 0u32])
+            .create("chrom")?;
+        bins.new_dataset_builder()
+            .with_data(&[0u64, 50u64])
+            .create("start")?;
+        bins.new_dataset_builder()
+            .with_data(&[50u64, 100u64])
+            .create("end")?;
+        bins.new_dataset_builder()
+            .with_data(&[1.0f64, 1.0f64])
+            .create("weight")?;
 
         let pixels = group.create_group("pixels")?;
         pixels
