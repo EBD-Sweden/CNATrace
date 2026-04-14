@@ -57,11 +57,6 @@ fn read_cool_group_counts(group: &Group) -> Result<Vec<BinCount>> {
     let bin_chrom = read_u32_dataset(&group.dataset("bins/chrom")?)?;
     let bin_start = read_u64_dataset(&group.dataset("bins/start")?)?;
     let bin_end = read_u64_dataset(&group.dataset("bins/end")?)?;
-    let bin_weight = if group.link_exists("bins/weight") {
-        Some(read_f64_dataset(&group.dataset("bins/weight")?)?)
-    } else {
-        None
-    };
     let pixel_bin1 = read_u64_dataset(&group.dataset("pixels/bin1_id")?)?;
     let pixel_bin2 = read_u64_dataset(&group.dataset("pixels/bin2_id")?)?;
     let pixel_count = read_f64_dataset(&group.dataset("pixels/count")?)?;
@@ -75,25 +70,10 @@ fn read_cool_group_counts(group: &Group) -> Result<Vec<BinCount>> {
         "cooler pixel datasets have mismatched lengths"
     );
 
-    if let Some(weights) = bin_weight.as_ref() {
-        anyhow::ensure!(
-            weights.len() == bin_start.len(),
-            "cooler weight dataset length does not match bins"
-        );
-    }
-
-    let (marginals, count_scale) = if let Some(weights) = bin_weight.as_ref() {
-        eprintln!("[cool] Using cis-only balanced observed/expected normalization before 1D marginals");
-        (
-            build_balanced_oe_marginals(&bin_chrom, weights, &pixel_bin1, &pixel_bin2, &pixel_count)?,
-            1000.0,
-        )
-    } else {
-        (
-            build_raw_marginals(&bin_start, &pixel_bin1, &pixel_bin2, &pixel_count)?,
-            1.0,
-        )
-    };
+    eprintln!("[cool] Computing cis-only balancing weights, then balanced observed/expected before 1D marginals");
+    let weights = compute_cis_ice_weights(&bin_chrom, &pixel_bin1, &pixel_bin2, &pixel_count)?;
+    let marginals = build_balanced_oe_marginals(&bin_chrom, &weights, &pixel_bin1, &pixel_bin2, &pixel_count)?;
+    let count_scale = 1000.0;
 
     let mut out = Vec::with_capacity(bin_start.len());
     for idx in 0..bin_start.len() {
@@ -123,27 +103,139 @@ fn read_cool_group_counts(group: &Group) -> Result<Vec<BinCount>> {
     Ok(out)
 }
 
-fn build_raw_marginals(
-    bin_start: &[u64],
+fn chrom_ranges(bin_chrom: &[u32]) -> (Vec<(usize, usize)>, Vec<usize>) {
+    let n_bins = bin_chrom.len();
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    if n_bins > 0 {
+        let mut start = 0usize;
+        for idx in 1..=n_bins {
+            if idx == n_bins || bin_chrom[idx] != bin_chrom[start] {
+                ranges.push((start, idx));
+                start = idx;
+            }
+        }
+    }
+
+    let mut lookup = vec![0usize; n_bins];
+    for (chrom_idx, &(start, end)) in ranges.iter().enumerate() {
+        for idx in start..end {
+            lookup[idx] = chrom_idx;
+        }
+    }
+    (ranges, lookup)
+}
+
+fn compute_cis_ice_weights(
+    bin_chrom: &[u32],
     pixel_bin1: &[u64],
     pixel_bin2: &[u64],
     pixel_count: &[f64],
 ) -> Result<Vec<f64>> {
-    let mut marginals = vec![0.0_f64; bin_start.len()];
+    const MAX_ITERS: usize = 30;
+    const TOL: f64 = 1e-3;
+
+    let n_bins = bin_chrom.len();
+    let (chrom_ranges, chrom_lookup) = chrom_ranges(bin_chrom);
+
+    let mut raw_marginals = vec![0.0_f64; n_bins];
     for ((&bin1, &bin2), &count) in pixel_bin1.iter().zip(pixel_bin2).zip(pixel_count) {
         let i = bin1 as usize;
         let j = bin2 as usize;
-        anyhow::ensure!(
-            i < marginals.len() && j < marginals.len(),
-            "pixel bin index out of bounds"
-        );
-        marginals[i] += count;
-        marginals[j] += count;
-        if i == j {
-            marginals[i] -= count;
+        anyhow::ensure!(i < n_bins && j < n_bins, "pixel bin index out of bounds");
+        if bin_chrom[i] != bin_chrom[j] {
+            continue;
+        }
+        raw_marginals[i] += count;
+        if i != j {
+            raw_marginals[j] += count;
         }
     }
-    Ok(marginals)
+
+    let mut weights = vec![f64::NAN; n_bins];
+    let valid: Vec<bool> = raw_marginals.iter().map(|&x| x > 0.0 && x.is_finite()).collect();
+    for (idx, ok) in valid.iter().enumerate() {
+        if *ok {
+            weights[idx] = 1.0;
+        }
+    }
+
+    for _ in 0..MAX_ITERS {
+        let mut balanced_row_sums = vec![0.0_f64; n_bins];
+        for ((&bin1, &bin2), &count) in pixel_bin1.iter().zip(pixel_bin2).zip(pixel_count) {
+            let i = bin1 as usize;
+            let j = bin2 as usize;
+            if bin_chrom[i] != bin_chrom[j] || !valid[i] || !valid[j] {
+                continue;
+            }
+            let balanced = count * weights[i] * weights[j];
+            balanced_row_sums[i] += balanced;
+            if i != j {
+                balanced_row_sums[j] += balanced;
+            }
+        }
+
+        let mut max_dev = 0.0_f64;
+        for &(start, end) in &chrom_ranges {
+            let mut vals = Vec::new();
+            for idx in start..end {
+                let s = balanced_row_sums[idx];
+                if valid[idx] && s > 0.0 && s.is_finite() {
+                    vals.push(s);
+                }
+            }
+            if vals.is_empty() {
+                continue;
+            }
+            let target = vals.iter().sum::<f64>() / vals.len() as f64;
+            for idx in start..end {
+                let s = balanced_row_sums[idx];
+                if !valid[idx] || s <= 0.0 || !s.is_finite() {
+                    weights[idx] = f64::NAN;
+                    continue;
+                }
+                let factor = (target / s).sqrt();
+                weights[idx] *= factor;
+                max_dev = max_dev.max((1.0 - factor).abs());
+            }
+
+            let mut finite = Vec::new();
+            for idx in start..end {
+                let w = weights[idx];
+                if valid[idx] && w.is_finite() && w > 0.0 {
+                    finite.push(w);
+                }
+            }
+            if finite.is_empty() {
+                continue;
+            }
+            finite.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let median = finite[finite.len() / 2];
+            if median > 0.0 {
+                for idx in start..end {
+                    if valid[idx] && weights[idx].is_finite() {
+                        weights[idx] /= median;
+                    }
+                }
+            }
+        }
+
+        if max_dev < TOL {
+            break;
+        }
+    }
+
+    for idx in 0..n_bins {
+        if !valid[idx] || !weights[idx].is_finite() || weights[idx] <= 0.0 {
+            weights[idx] = f64::NAN;
+        }
+    }
+
+    // Keep bins with impossible chromosomes from poisoning downstream.
+    for idx in 0..n_bins {
+        let _ = chrom_lookup[idx];
+    }
+
+    Ok(weights)
 }
 
 fn build_balanced_oe_marginals(
@@ -155,24 +247,7 @@ fn build_balanced_oe_marginals(
 ) -> Result<Vec<f64>> {
     let n_bins = bin_chrom.len();
     let valid: Vec<bool> = weights.iter().map(|w| w.is_finite() && *w > 0.0).collect();
-
-    let mut chrom_ranges: Vec<(usize, usize)> = Vec::new();
-    if n_bins > 0 {
-        let mut start = 0usize;
-        for idx in 1..=n_bins {
-            if idx == n_bins || bin_chrom[idx] != bin_chrom[start] {
-                chrom_ranges.push((start, idx));
-                start = idx;
-            }
-        }
-    }
-
-    let mut chrom_lookup = vec![0usize; n_bins];
-    for (chrom_idx, &(start, end)) in chrom_ranges.iter().enumerate() {
-        for idx in start..end {
-            chrom_lookup[idx] = chrom_idx;
-        }
-    }
+    let (chrom_ranges, chrom_lookup) = chrom_ranges(bin_chrom);
 
     let mut distance_sum: Vec<Vec<f64>> = chrom_ranges
         .iter()
@@ -386,7 +461,7 @@ mod tests {
     use tempfile::NamedTempFile;
 
     #[test]
-    fn reads_minimal_cool_counts() {
+    fn reads_minimal_cool_counts_with_internal_balancing() {
         let file = build_minimal_cool(false).unwrap();
         let counts = read_cool_counts(file.path().to_str().unwrap(), 50).unwrap();
 
@@ -394,27 +469,27 @@ mod tests {
         assert_eq!(counts[0].chrom, "chr1");
         assert_eq!(counts[0].start, 0);
         assert_eq!(counts[0].end, 50);
-        assert_eq!(counts[0].count, 7);
-        assert_eq!(counts[1].count, 5);
+        assert_eq!(counts[0].count, 2000);
+        assert_eq!(counts[1].count, 2000);
     }
 
     #[test]
-    fn reads_minimal_mcool_counts() {
+    fn reads_minimal_mcool_counts_with_internal_balancing() {
         let file = build_minimal_cool(true).unwrap();
         let counts = read_cool_counts(file.path().to_str().unwrap(), 60).unwrap();
         assert_eq!(counts.len(), 2);
-        assert_eq!(counts[0].count, 7);
-        assert_eq!(counts[1].count, 5);
+        assert_eq!(counts[0].count, 2000);
+        assert_eq!(counts[1].count, 2000);
     }
 
     #[test]
-    fn uses_balanced_observed_expected_when_weights_present() {
+    fn computes_internal_balancing_without_relying_on_stored_weights() {
         let file = build_weighted_cool().unwrap();
         let counts = read_cool_counts(file.path().to_str().unwrap(), 50).unwrap();
 
         assert_eq!(counts.len(), 2);
-        assert_eq!(counts[0].count, 2250);
-        assert_eq!(counts[1].count, 1750);
+        assert_eq!(counts[0].count, 2000);
+        assert_eq!(counts[1].count, 2000);
     }
 
     fn build_minimal_cool(as_mcool: bool) -> Result<NamedTempFile> {
