@@ -168,27 +168,25 @@ fn read_fixed_ascii_strings(ds: &hdf5::Dataset, size: usize) -> Result<Vec<Strin
             return Ok(arr.iter().map(|v| v.as_str().to_string()).collect());
         }};
     }
-    match size {
-        1 => read_fixed!(1),
-        2 => read_fixed!(2),
-        3 => read_fixed!(3),
-        4 => read_fixed!(4),
-        5 => read_fixed!(5),
-        6 => read_fixed!(6),
-        7 => read_fixed!(7),
-        8 => read_fixed!(8),
-        9 => read_fixed!(9),
-        10 => read_fixed!(10),
-        11 => read_fixed!(11),
-        12 => read_fixed!(12),
-        13 => read_fixed!(13),
-        14 => read_fixed!(14),
-        15 => read_fixed!(15),
-        16 => read_fixed!(16),
-        32 => read_fixed!(32),
-        64 => read_fixed!(64),
-        other => bail!("unsupported fixed ascii string width {}", other),
+    macro_rules! match_fixed_ascii_widths {
+        ($($n:expr),* $(,)?) => {
+            match size {
+                $( $n => read_fixed!($n), )*
+                other => bail!("unsupported fixed ascii string width {}", other),
+            }
+        };
     }
+    match_fixed_ascii_widths!(
+        1, 2, 3, 4, 5, 6, 7, 8,
+        9, 10, 11, 12, 13, 14, 15, 16,
+        17, 18, 19, 20, 21, 22, 23, 24,
+        25, 26, 27, 28, 29, 30, 31, 32,
+        33, 34, 35, 36, 37, 38, 39, 40,
+        41, 42, 43, 44, 45, 46, 47, 48,
+        49, 50, 51, 52, 53, 54, 55, 56,
+        57, 58, 59, 60, 61, 62, 63, 64,
+        128, 256,
+    )
 }
 
 fn read_u64_dataset(ds: &hdf5::Dataset) -> Result<Vec<u64>> {
@@ -288,6 +286,16 @@ mod tests {
         assert_eq!(counts.len(), 2);
         assert_eq!(counts[0].count, 7);
         assert_eq!(counts[1].count, 5);
+    }
+
+    #[test]
+    fn reads_fixed_ascii_width_23_chrom_names() {
+        let file = build_cool_with_chrom_name_width_23().unwrap();
+        let counts = read_cool_counts(file.path().to_str().unwrap(), 50).unwrap();
+
+        assert_eq!(counts.len(), 2);
+        assert_eq!(counts[0].chrom, "chr_width_23_example");
+        assert_eq!(counts[1].chrom, "chr_width_23_example");
     }
 
     fn build_minimal_cool(as_mcool: bool) -> Result<NamedTempFile> {
@@ -393,6 +401,65 @@ mod tests {
         bins.new_dataset_builder()
             .with_data(&[1.0f64, 1.0f64])
             .create("weight")?;
+
+        let pixels = group.create_group("pixels")?;
+        pixels
+            .new_dataset_builder()
+            .with_data(&[0u64, 0u64, 1u64])
+            .chunk((3,))
+            .deflate(1)
+            .create("bin1_id")?;
+        pixels
+            .new_dataset_builder()
+            .with_data(&[0u64, 1u64, 1u64])
+            .chunk((3,))
+            .deflate(1)
+            .create("bin2_id")?;
+        pixels
+            .new_dataset_builder()
+            .with_data(&[5u32, 2u32, 3u32])
+            .chunk((3,))
+            .deflate(1)
+            .create("count")?;
+
+        Ok(file)
+    }
+
+    fn build_cool_with_chrom_name_width_23() -> Result<NamedTempFile> {
+        let file = NamedTempFile::new()?;
+        let h5 = File::create(file.path())?;
+        let group = h5.group("/")?;
+
+        group
+            .new_attr::<u64>()
+            .create("bin-size")?
+            .write_scalar(&50)?;
+        let storage_mode = VarLenUnicode::from_str("symmetric-upper").unwrap();
+        group
+            .new_attr::<VarLenUnicode>()
+            .create("storage-mode")?
+            .write_scalar(&storage_mode)?;
+
+        let chroms = group.create_group("chroms")?;
+        chroms
+            .new_dataset_builder()
+            .with_data(&[FixedAscii::<23>::from_ascii("chr_width_23_example").unwrap()])
+            .create("name")?;
+        chroms
+            .new_dataset_builder()
+            .with_data(&[100u64])
+            .create("length")?;
+
+        let bins = group.create_group("bins")?;
+        bins.new_dataset_builder()
+            .with_data(&[0u32, 0u32])
+            .create("chrom")?;
+        bins.new_dataset_builder()
+            .with_data(&[0u64, 50u64])
+            .create("start")?;
+        bins.new_dataset_builder()
+            .with_data(&[50u64, 100u64])
+            .create("end")?;
 
         let pixels = group.create_group("pixels")?;
         pixels
