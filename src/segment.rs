@@ -92,7 +92,12 @@ pub fn segment(bins: &[CorrectedBin]) -> Result<Vec<Segment>> {
     let mut segments: Vec<Segment> = Vec::new();
 
     for chrom in &chroms {
-        let chrom_bins: Vec<&CorrectedBin> = bins.iter().filter(|b| &b.chrom == chrom).collect();
+        // Exclude floor bins (zero-read regions) from segmentation — they are
+        // unmappable gaps, not real deletions, and would otherwise pull down CBS means.
+        let chrom_bins: Vec<&CorrectedBin> = bins
+            .iter()
+            .filter(|b| &b.chrom == chrom && b.log2_ratio > -5.0)
+            .collect();
         if chrom_bins.is_empty() {
             continue;
         }

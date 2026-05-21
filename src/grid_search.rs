@@ -118,12 +118,13 @@ pub fn run_hmm_search(
     bin_size: u64,
     truth_path: &str,
     outdir: &str,
+    min_mapq: u8,
 ) -> Result<()> {
     std::fs::create_dir_all(outdir)?;
 
-    eprintln!("[hmm-search] Counting reads ({bin_size}-bp bins)…");
+    eprintln!("[hmm-search] Counting reads ({bin_size}-bp bins, min_mapq={min_mapq})…");
     let t0 = Instant::now();
-    let counts = count::count_reads(bam, bin_size)?;
+    let counts = count::count_reads(bam, bin_size, min_mapq)?;
     eprintln!(
         "             {} bins in {:.1}s",
         counts.len(),
@@ -184,7 +185,7 @@ pub fn run_hmm_search(
     rows.sort_by(|a, b| b.pearson_r.partial_cmp(&a.pearson_r).unwrap());
 
     let out = Path::new(outdir).join("hmm_grid.tsv");
-    write_grid(out.to_str().unwrap(), &rows)?;
+    write_grid(&out, &rows)?;
 
     eprintln!("\n[hmm-search] Top 10 by Pearson r:");
     eprintln!(
@@ -212,12 +213,13 @@ pub fn run_grid_search(
     bin_size: u64,
     truth_path: &str,
     outdir: &str,
+    min_mapq: u8,
 ) -> Result<()> {
     std::fs::create_dir_all(outdir)?;
 
-    eprintln!("[grid] Counting reads ({bin_size}-bp bins)…");
+    eprintln!("[grid] Counting reads ({bin_size}-bp bins, min_mapq={min_mapq})…");
     let t0 = Instant::now();
-    let counts = count::count_reads(bam, bin_size)?;
+    let counts = count::count_reads(bam, bin_size, min_mapq)?;
     eprintln!(
         "       {} bins in {:.1}s",
         counts.len(),
@@ -303,13 +305,13 @@ pub fn run_grid_search(
 
     // Write full grid
     let grid_path = Path::new(outdir).join("grid_summary.tsv");
-    write_grid(grid_path.to_str().unwrap(), &all_rows)?;
+    write_grid(&grid_path, &all_rows)?;
     eprintln!("[grid] Full results → {}", grid_path.display());
 
     // Write best per method
     let best_rows = best_per_method(&all_rows);
     let best_path = Path::new(outdir).join("grid_best.tsv");
-    write_grid(best_path.to_str().unwrap(), &best_rows)?;
+    write_grid(&best_path, &best_rows)?;
     eprintln!("[grid] Best per method → {}", best_path.display());
 
     // Print summary table
@@ -356,7 +358,7 @@ fn best_per_method(rows: &[GridRow]) -> Vec<GridRow> {
     best
 }
 
-fn write_grid(path: &str, rows: &[GridRow]) -> Result<()> {
+fn write_grid(path: impl AsRef<Path>, rows: &[GridRow]) -> Result<()> {
     use std::io::Write;
     let mut f = std::fs::File::create(path)?;
     writeln!(

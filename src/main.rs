@@ -24,6 +24,11 @@ fn ensure_positive_bin_size(bin_size: u64) -> Result<()> {
     Ok(())
 }
 
+fn ensure_file_exists(path: &str, label: &str) -> Result<()> {
+    anyhow::ensure!(Path::new(path).exists(), "{label} file not found: {path}");
+    Ok(())
+}
+
 fn infer_sample_id(input_path: &str) -> String {
     let path = Path::new(input_path);
     let file_name = path
@@ -125,8 +130,9 @@ enum Commands {
         /// Hi-C .hic (Juicer) contact matrix
         #[arg(long)]
         hic: Option<String>,
+        /// Reference FASTA. Required for all methods except 'none'.
         #[arg(long)]
-        fasta: String,
+        fasta: Option<String>,
         #[arg(long, default_value = "50000")]
         bin_size: u64,
         /// Direct output profile path
@@ -147,9 +153,15 @@ enum Commands {
         /// Optional reference label for manifest/summary metadata (e.g. hg38, mm10).
         #[arg(long)]
         reference: Option<String>,
-        /// GC correction method: loess | quantile | modal | markov | hmm
+        /// GC correction method: none | loess | quantile | modal | markov | hmm
+        /// Use 'none' for Hi-C/contact-matrix inputs to preserve CN signal
         #[arg(long, default_value = "loess")]
         method: String,
+        /// Minimum BAM mapping quality. 0 = no filter. Set to 40 to mirror the
+        /// Wenjing/OLINE pipeline (sambamba mapping_quality>=40). Ignored for
+        /// --cool / --hic inputs.
+        #[arg(long, default_value = "0")]
+        min_mapq: u8,
     },
 
     /// Step 1 – count reads per genomic bin
@@ -160,14 +172,18 @@ enum Commands {
         bin_size: u64,
         #[arg(long)]
         output: String,
+        /// Minimum BAM mapping quality. 0 = no filter.
+        #[arg(long, default_value = "0")]
+        min_mapq: u8,
     },
 
     /// Step 2 – GC-correct counts and produce log2 ratios
     Correct {
         #[arg(long)]
         counts: String,
+        /// Required for all methods except 'none'
         #[arg(long)]
-        fasta: String,
+        fasta: Option<String>,
         #[arg(long)]
         output: String,
         #[arg(long, default_value = "loess")]
@@ -204,6 +220,9 @@ enum Commands {
         /// Output directory for per-method results + summary TSV
         #[arg(long)]
         outdir: String,
+        /// Minimum BAM mapping quality. 0 = no filter.
+        #[arg(long, default_value = "0")]
+        min_mapq: u8,
     },
 
     /// Final benchmark: run each method with its grid-search best params vs external truth
@@ -223,6 +242,9 @@ enum Commands {
         /// Output directory
         #[arg(long)]
         outdir: String,
+        /// Minimum BAM mapping quality. 0 = no filter.
+        #[arg(long, default_value = "0")]
+        min_mapq: u8,
     },
 
     /// Deep grid search over HMM hyperparameters only
@@ -237,6 +259,9 @@ enum Commands {
         truth: String,
         #[arg(long)]
         outdir: String,
+        /// Minimum BAM mapping quality. 0 = no filter.
+        #[arg(long, default_value = "0")]
+        min_mapq: u8,
     },
 
     /// Grid-search hyperparameters for all GC correction methods
@@ -253,6 +278,9 @@ enum Commands {
         /// Output directory for grid_summary.tsv + grid_best.tsv
         #[arg(long)]
         outdir: String,
+        /// Minimum BAM mapping quality. 0 = no filter.
+        #[arg(long, default_value = "0")]
+        min_mapq: u8,
     },
 
     /// Aggregate per-sample run_summary.json files from a results tree.
@@ -285,6 +313,7 @@ fn main() -> Result<()> {
             assay,
             reference,
             method,
+            min_mapq,
         } => {
             ensure_positive_bin_size(bin_size)?;
             let gc_method = GcMethod::from_str(&method)?;
@@ -307,6 +336,14 @@ fn main() -> Result<()> {
                 anyhow::bail!("Provide exactly one of --bam, --cool, or --hic");
             };
 
+            ensure_file_exists(input_path, &format!("--{input_type}"))?;
+            if gc_method != GcMethod::None {
+                let fasta_path = fasta.as_deref().ok_or_else(|| {
+                    anyhow::anyhow!("--fasta is required for method '{}'", gc_method.name())
+                })?;
+                ensure_file_exists(fasta_path, "--fasta")?;
+            }
+
             let (sample_id, profile_path, manifest_path, summary_path) = resolve_run_outputs(
                 input_path,
                 sample_id.as_deref(),
@@ -319,8 +356,10 @@ fn main() -> Result<()> {
             // Step 1: extract counts (format-aware)
             let stage_start = Instant::now();
             let counts = if let Some(ref bam_path) = bam {
-                eprintln!("[1/4] Counting reads from BAM ({bin_size}-bp bins)…");
-                count::count_reads(bam_path, bin_size)?
+                eprintln!(
+                    "[1/4] Counting reads from BAM ({bin_size}-bp bins, min_mapq={min_mapq})…"
+                );
+                count::count_reads(bam_path, bin_size, min_mapq)?
             } else if let Some(ref cool_path) = cool {
                 eprintln!("[1/4] Extracting 1D marginals from .cool ({bin_size}-bp bins)…");
                 cool::read_cool_counts(cool_path, bin_size)?
@@ -335,7 +374,8 @@ fn main() -> Result<()> {
 
             eprintln!("[2/4] GC correction (method: {})…", gc_method.name());
             let stage_start = Instant::now();
-            let corrected = gc_correct::gc_correct(&counts, &fasta, &gc_method)?;
+            let fasta_path = fasta.as_deref().unwrap_or("");
+            let corrected = gc_correct::gc_correct(&counts, fasta_path, &gc_method)?;
             let stage_correct_s = stage_start.elapsed().as_secs_f64();
 
             eprintln!("[3/4] CBS segmentation…");
@@ -348,7 +388,7 @@ fn main() -> Result<()> {
             let stage_start = Instant::now();
             let calls = call::call_cn(&segments)?;
             let stage_call_s = stage_start.elapsed().as_secs_f64();
-            io::write_cn_calls(profile_path.to_str().unwrap(), &calls)?;
+            io::write_cn_calls(&profile_path, &calls)?;
 
             if let (Some(manifest_path), Some(summary_path)) = (manifest_path, summary_path) {
                 let cn_hist = cn_state_histogram(&calls);
@@ -356,10 +396,11 @@ fn main() -> Result<()> {
                     sample_id: sample_id.clone(),
                     input_type: input_type.to_string(),
                     input_path: input_path.to_string(),
-                    fasta: fasta.clone(),
+                    fasta: fasta.clone().unwrap_or_default(),
                     assay,
                     reference,
                     bin_size,
+                    min_mapq,
                     method: method.clone(),
                     output_profile: profile_path.display().to_string(),
                     n_bins: counts.len(),
@@ -377,8 +418,8 @@ fn main() -> Result<()> {
                     cn_state_4: cn_hist[4],
                     cn_state_5_plus: cn_hist[5],
                 };
-                io::write_run_manifest_tsv(manifest_path.to_str().unwrap(), &summary)?;
-                io::write_run_summary_json(summary_path.to_str().unwrap(), &summary)?;
+                io::write_run_manifest_tsv(&manifest_path, &summary)?;
+                io::write_run_summary_json(&summary_path, &summary)?;
             }
 
             eprintln!("Done → {}", profile_path.display());
@@ -388,9 +429,11 @@ fn main() -> Result<()> {
             bam,
             bin_size,
             output,
+            min_mapq,
         } => {
             ensure_positive_bin_size(bin_size)?;
-            let counts = count::count_reads(&bam, bin_size)?;
+            ensure_file_exists(&bam, "--bam")?;
+            let counts = count::count_reads(&bam, bin_size, min_mapq)?;
             eprintln!("{} bins", counts.len());
             io::write_bin_counts(&output, &counts)?;
             eprintln!("→ {output}");
@@ -402,9 +445,17 @@ fn main() -> Result<()> {
             output,
             method,
         } => {
+            ensure_file_exists(&counts, "--counts")?;
             let gc_method = GcMethod::from_str(&method)?;
+            if gc_method != GcMethod::None {
+                let fasta_path = fasta.as_deref().ok_or_else(|| {
+                    anyhow::anyhow!("--fasta is required for method '{}'", gc_method.name())
+                })?;
+                ensure_file_exists(fasta_path, "--fasta")?;
+            }
             let bins = io::read_bin_counts(&counts)?;
-            let corrected = gc_correct::gc_correct(&bins, &fasta, &gc_method)?;
+            let fasta_path = fasta.as_deref().unwrap_or("");
+            let corrected = gc_correct::gc_correct(&bins, fasta_path, &gc_method)?;
             io::write_corrected(&output, &corrected)?;
             eprintln!("→ {output}");
         }
@@ -430,9 +481,10 @@ fn main() -> Result<()> {
             bin_size,
             truth,
             outdir,
+            min_mapq,
         } => {
             ensure_positive_bin_size(bin_size)?;
-            benchmark::run_benchmark(&bam, &fasta, bin_size, &truth, &outdir)?;
+            benchmark::run_benchmark(&bam, &fasta, bin_size, &truth, &outdir, min_mapq)?;
         }
 
         Commands::HmmSearch {
@@ -441,9 +493,10 @@ fn main() -> Result<()> {
             bin_size,
             truth,
             outdir,
+            min_mapq,
         } => {
             ensure_positive_bin_size(bin_size)?;
-            grid_search::run_hmm_search(&bam, &fasta, bin_size, &truth, &outdir)?;
+            grid_search::run_hmm_search(&bam, &fasta, bin_size, &truth, &outdir, min_mapq)?;
         }
 
         Commands::GridSearch {
@@ -452,9 +505,10 @@ fn main() -> Result<()> {
             bin_size,
             truth,
             outdir,
+            min_mapq,
         } => {
             ensure_positive_bin_size(bin_size)?;
-            grid_search::run_grid_search(&bam, &fasta, bin_size, &truth, &outdir)?;
+            grid_search::run_grid_search(&bam, &fasta, bin_size, &truth, &outdir, min_mapq)?;
         }
 
         Commands::FinalBenchmark {
@@ -464,10 +518,11 @@ fn main() -> Result<()> {
             truth,
             grid_best,
             outdir,
+            min_mapq,
         } => {
             ensure_positive_bin_size(bin_size)?;
             final_benchmark::run_final_benchmark(
-                &bam, &fasta, bin_size, &truth, &grid_best, &outdir,
+                &bam, &fasta, bin_size, &truth, &grid_best, &outdir, min_mapq,
             )?;
         }
 
@@ -482,12 +537,8 @@ fn main() -> Result<()> {
                 .unwrap_or_else(|| summarize::default_summary_output(&results_dir));
 
             match format.as_str() {
-                "tsv" => {
-                    summarize::write_run_summaries_tsv(output_path.to_str().unwrap(), &summaries)?
-                }
-                "json" => {
-                    summarize::write_run_summaries_json(output_path.to_str().unwrap(), &summaries)?
-                }
+                "tsv" => summarize::write_run_summaries_tsv(&output_path, &summaries)?,
+                "json" => summarize::write_run_summaries_json(&output_path, &summaries)?,
                 other => anyhow::bail!("Unsupported --format '{}'. Use 'tsv' or 'json'", other),
             }
 

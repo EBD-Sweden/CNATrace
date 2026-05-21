@@ -1,8 +1,10 @@
+use std::fs::File;
+use std::io::Write;
+use std::path::Path;
+
 use anyhow::Result;
 use csv::{ReaderBuilder, WriterBuilder};
 use serde::{Deserialize, Serialize};
-use std::fs::File;
-use std::io::Write;
 
 // ── shared data types ──────────────────────────────────────────────────────
 
@@ -50,6 +52,8 @@ pub struct RunSummary {
     pub assay: Option<String>,
     pub reference: Option<String>,
     pub bin_size: u64,
+    #[serde(default)]
+    pub min_mapq: u8,
     pub method: String,
     pub output_profile: String,
     pub n_bins: usize,
@@ -81,7 +85,7 @@ pub struct RunSummary {
 
 // ── writers ───────────────────────────────────────────────────────────────
 
-pub fn write_bin_counts(path: &str, bins: &[BinCount]) -> Result<()> {
+pub fn write_bin_counts(path: impl AsRef<Path>, bins: &[BinCount]) -> Result<()> {
     let mut wtr = WriterBuilder::new().delimiter(b'\t').from_path(path)?;
     for b in bins {
         wtr.serialize(b)?;
@@ -90,7 +94,7 @@ pub fn write_bin_counts(path: &str, bins: &[BinCount]) -> Result<()> {
     Ok(())
 }
 
-pub fn write_corrected(path: &str, bins: &[CorrectedBin]) -> Result<()> {
+pub fn write_corrected(path: impl AsRef<Path>, bins: &[CorrectedBin]) -> Result<()> {
     let mut wtr = WriterBuilder::new().delimiter(b'\t').from_path(path)?;
     for b in bins {
         wtr.serialize(b)?;
@@ -99,7 +103,7 @@ pub fn write_corrected(path: &str, bins: &[CorrectedBin]) -> Result<()> {
     Ok(())
 }
 
-pub fn write_segments(path: &str, segs: &[Segment]) -> Result<()> {
+pub fn write_segments(path: impl AsRef<Path>, segs: &[Segment]) -> Result<()> {
     let mut wtr = WriterBuilder::new().delimiter(b'\t').from_path(path)?;
     for s in segs {
         wtr.serialize(s)?;
@@ -108,7 +112,7 @@ pub fn write_segments(path: &str, segs: &[Segment]) -> Result<()> {
     Ok(())
 }
 
-pub fn write_cn_calls(path: &str, calls: &[CnCall]) -> Result<()> {
+pub fn write_cn_calls(path: impl AsRef<Path>, calls: &[CnCall]) -> Result<()> {
     let mut wtr = WriterBuilder::new().delimiter(b'\t').from_path(path)?;
     for c in calls {
         wtr.serialize(c)?;
@@ -119,7 +123,7 @@ pub fn write_cn_calls(path: &str, calls: &[CnCall]) -> Result<()> {
 
 // ── readers ───────────────────────────────────────────────────────────────
 
-pub fn read_bin_counts(path: &str) -> Result<Vec<BinCount>> {
+pub fn read_bin_counts(path: impl AsRef<Path>) -> Result<Vec<BinCount>> {
     let mut rdr = ReaderBuilder::new().delimiter(b'\t').from_path(path)?;
     let mut out = Vec::new();
     for result in rdr.deserialize() {
@@ -128,7 +132,7 @@ pub fn read_bin_counts(path: &str) -> Result<Vec<BinCount>> {
     Ok(out)
 }
 
-pub fn read_corrected(path: &str) -> Result<Vec<CorrectedBin>> {
+pub fn read_corrected(path: impl AsRef<Path>) -> Result<Vec<CorrectedBin>> {
     let mut rdr = ReaderBuilder::new().delimiter(b'\t').from_path(path)?;
     let mut out = Vec::new();
     for result in rdr.deserialize() {
@@ -137,7 +141,7 @@ pub fn read_corrected(path: &str) -> Result<Vec<CorrectedBin>> {
     Ok(out)
 }
 
-pub fn read_cn_calls(path: &str) -> Result<Vec<CnCall>> {
+pub fn read_cn_calls(path: impl AsRef<Path>) -> Result<Vec<CnCall>> {
     let mut rdr = ReaderBuilder::new().delimiter(b'\t').from_path(path)?;
     let mut out = Vec::new();
     for result in rdr.deserialize() {
@@ -146,7 +150,7 @@ pub fn read_cn_calls(path: &str) -> Result<Vec<CnCall>> {
     Ok(out)
 }
 
-pub fn read_segments(path: &str) -> Result<Vec<Segment>> {
+pub fn read_segments(path: impl AsRef<Path>) -> Result<Vec<Segment>> {
     let mut rdr = ReaderBuilder::new().delimiter(b'\t').from_path(path)?;
     let mut out = Vec::new();
     for result in rdr.deserialize() {
@@ -155,13 +159,13 @@ pub fn read_segments(path: &str) -> Result<Vec<Segment>> {
     Ok(out)
 }
 
-pub fn write_run_summary_json(path: &str, summary: &RunSummary) -> Result<()> {
+pub fn write_run_summary_json(path: impl AsRef<Path>, summary: &RunSummary) -> Result<()> {
     let file = File::create(path)?;
     serde_json::to_writer_pretty(file, summary)?;
     Ok(())
 }
 
-pub fn write_run_manifest_tsv(path: &str, summary: &RunSummary) -> Result<()> {
+pub fn write_run_manifest_tsv(path: impl AsRef<Path>, summary: &RunSummary) -> Result<()> {
     let mut file = File::create(path)?;
     writeln!(file, "field\tvalue")?;
     writeln!(file, "sample_id\t{}", summary.sample_id)?;
@@ -185,6 +189,7 @@ pub fn write_run_manifest_tsv(path: &str, summary: &RunSummary) -> Result<()> {
             .unwrap_or_else(|| "unknown".to_string())
     )?;
     writeln!(file, "bin_size\t{}", summary.bin_size)?;
+    writeln!(file, "min_mapq\t{}", summary.min_mapq)?;
     writeln!(file, "method\t{}", summary.method)?;
     writeln!(file, "output_profile\t{}", summary.output_profile)?;
     writeln!(file, "n_bins\t{}", summary.n_bins)?;

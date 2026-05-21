@@ -5,6 +5,11 @@
 ///   • Only primary, mapped reads are counted:
 ///       not unmapped (0x4), not secondary (0x100), not supplementary (0x800),
 ///       not QC-fail (0x200), not duplicate (0x400).
+///   • Reads with `record.mapq() < min_mapq` are skipped. The threshold is
+///     supplied by the caller (CLI `--min-mapq`, default `0` = no filter).
+///     Set `min_mapq = 40` to mirror the original Wenjing/OLINE pipeline filter
+///     (sambamba -F "mapping_quality>=40"), keeping only confidently
+///     unique-mapped reads.
 ///   • Works with any sorted BAM — no index required.
 use anyhow::Result;
 use rust_htslib::bam::{self, Read};
@@ -15,7 +20,7 @@ use crate::io::BinCount;
 /// Skip flags: unmapped | secondary | supplementary | QC-fail | duplicate
 const SKIP_FLAGS: u16 = 0x4 | 0x100 | 0x800 | 0x200 | 0x400;
 
-pub fn count_reads(bam_path: &str, bin_size: u64) -> Result<Vec<BinCount>> {
+pub fn count_reads(bam_path: &str, bin_size: u64, min_mapq: u8) -> Result<Vec<BinCount>> {
     anyhow::ensure!(bin_size > 0, "bin_size must be > 0");
 
     let mut reader = bam::Reader::from_path(bam_path)?;
@@ -50,6 +55,9 @@ pub fn count_reads(bam_path: &str, bin_size: u64) -> Result<Vec<BinCount>> {
         result?;
 
         if record.flags() & SKIP_FLAGS != 0 {
+            continue;
+        }
+        if record.mapq() < min_mapq {
             continue;
         }
 

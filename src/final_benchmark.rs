@@ -109,6 +109,7 @@ pub fn run_final_benchmark(
     truth_path: &str,
     grid_best_path: &str,
     outdir: &str,
+    min_mapq: u8,
 ) -> Result<()> {
     std::fs::create_dir_all(outdir)?;
 
@@ -118,9 +119,9 @@ pub fn run_final_benchmark(
         eprintln!("        {m:<12} → {p}");
     }
 
-    eprintln!("\n[final] Counting reads ({bin_size}-bp bins)…");
+    eprintln!("\n[final] Counting reads ({bin_size}-bp bins, min_mapq={min_mapq})…");
     let t0 = Instant::now();
-    let counts = count::count_reads(bam, bin_size)?;
+    let counts = count::count_reads(bam, bin_size, min_mapq)?;
     eprintln!(
         "        {} bins in {:.1}s",
         counts.len(),
@@ -172,7 +173,7 @@ pub fn run_final_benchmark(
 
         // Write per-method CN profile
         let out_path = Path::new(outdir).join(format!("final_{method}.cn_profile.tsv"));
-        io::write_cn_calls(out_path.to_str().unwrap(), &calls)?;
+        io::write_cn_calls(&out_path, &calls)?;
 
         rows.push((
             method.clone(),

@@ -25,7 +25,6 @@ sudo mv nextflow /usr/local/bin/
 ### 2. Build the cnunify binary (or Docker image)
 ```bash
 # Local binary
-cd /home/zee/project/CNA_detector
 cargo build --release
 sudo cp target/release/cnunify /usr/local/bin/
 
@@ -39,15 +38,15 @@ Use `nextflow/examples/samplesheet.tsv` as a template.
 ```bash
 nextflow run main.nf \
   --samplesheet nextflow/examples/samplesheet.tsv \
-  --outdir /mnt/postgres-data/cnunify/results
+  --outdir results
 ```
 
 ### 4. Compatibility mode: run all BAMs in a directory
 ```bash
 nextflow run main.nf \
-  --bam_dir /mnt/postgres-data/cnunify/bam \
-  --fasta /mnt/postgres-data/cnunify/ref/hg38.fa \
-  --outdir /mnt/postgres-data/cnunify/results
+  --bam_dir /path/to/bams \
+  --fasta /path/to/ref/hg38.fa \
+  --outdir results
 ```
 
 ## Samplesheet format
@@ -70,9 +69,9 @@ Example:
 
 ```tsv
 sample_id	input_type	input_path	fasta	bin_size	method	assay	reference
-K562_WGS	bam	/mnt/postgres-data/cnunify/bam/K562_WGS.sorted.bam	/mnt/postgres-data/cnunify/ref/hg38.fa	50000	hmm	WGS	hg38
-K562_ATAC	bam	/mnt/postgres-data/cnunify/bam/K562_ATAC.sorted.bam	/mnt/postgres-data/cnunify/ref/hg38.fa	50000	hmm	ATAC	hg38
-sample_hic	hic	/mnt/postgres-data/cnunify/hic/sample.hic	/mnt/postgres-data/cnunify/ref/hg38.fa	50000	hmm	HiC	hg38
+K562_WGS	bam	/path/to/bams/K562_WGS.sorted.bam	/path/to/ref/hg38.fa	50000	hmm	WGS	hg38
+K562_ATAC	bam	/path/to/bams/K562_ATAC.sorted.bam	/path/to/ref/hg38.fa	50000	hmm	ATAC	hg38
+sample_hic	hic	/path/to/hic/sample.hic	/path/to/ref/hg38.fa	50000	hmm	HiC	hg38
 ```
 
 ## Output layout

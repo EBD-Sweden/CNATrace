@@ -26,6 +26,44 @@ fn run_requires_exactly_one_input_source() {
 }
 
 #[test]
+fn run_rejects_missing_input_file() {
+    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    cmd.args([
+        "run",
+        "--bam",
+        "/nonexistent/sample.bam",
+        "--fasta",
+        "/nonexistent/ref.fa",
+        "--output",
+        "out.tsv",
+    ]);
+    cmd.assert()
+        .failure()
+        .stderr(predicate::str::contains("--bam file not found"));
+}
+
+#[test]
+fn run_rejects_missing_fasta_file() {
+    let dir = tempdir().unwrap();
+    let fake_bam = dir.path().join("test.bam");
+    fs::write(&fake_bam, b"fake").unwrap();
+
+    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    cmd.args([
+        "run",
+        "--bam",
+        fake_bam.to_str().unwrap(),
+        "--fasta",
+        "/nonexistent/ref.fa",
+        "--output",
+        "out.tsv",
+    ]);
+    cmd.assert()
+        .failure()
+        .stderr(predicate::str::contains("--fasta file not found"));
+}
+
+#[test]
 fn correct_cli_generates_output_from_counts_and_fasta() {
     let dir = tempdir().unwrap();
     let counts = dir.path().join("counts.tsv");

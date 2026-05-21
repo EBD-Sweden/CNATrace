@@ -1,8 +1,6 @@
 import importlib.util
-import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "extract_counts.py"

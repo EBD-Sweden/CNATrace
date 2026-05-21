@@ -38,13 +38,14 @@ pub fn run_benchmark(
     bin_size: u64,
     truth_path: &str,
     outdir: &str,
+    min_mapq: u8,
 ) -> Result<()> {
     std::fs::create_dir_all(outdir)?;
 
     // Step 1 — count reads once (shared across all methods)
-    eprintln!("[bench] Counting reads ({bin_size}-bp bins)…");
+    eprintln!("[bench] Counting reads ({bin_size}-bp bins, min_mapq={min_mapq})…");
     let t0 = Instant::now();
-    let counts = count::count_reads(bam, bin_size)?;
+    let counts = count::count_reads(bam, bin_size, min_mapq)?;
     eprintln!(
         "        {} bins in {:.1}s",
         counts.len(),
@@ -81,7 +82,7 @@ pub fn run_benchmark(
 
         // Write per-method output
         let out_path = Path::new(outdir).join(format!("{name}.cn_profile.tsv"));
-        io::write_cn_calls(out_path.to_str().unwrap(), &calls)?;
+        io::write_cn_calls(&out_path, &calls)?;
 
         // Compute metrics vs ground truth
         let metrics = compute_metrics(&calls, &truth_map, bin_size);
@@ -105,7 +106,7 @@ pub fn run_benchmark(
 
     // Write summary TSV
     let summary_path = Path::new(outdir).join("benchmark_summary.tsv");
-    write_summary(summary_path.to_str().unwrap(), &summary_rows)?;
+    write_summary(&summary_path, &summary_rows)?;
 
     eprintln!("\n[bench] Summary → {}", summary_path.display());
     eprintln!(
@@ -239,7 +240,7 @@ struct SummaryRow {
     runtime_s: f64,
 }
 
-fn write_summary(path: &str, rows: &[SummaryRow]) -> Result<()> {
+fn write_summary(path: impl AsRef<Path>, rows: &[SummaryRow]) -> Result<()> {
     use std::io::Write;
     let mut f = std::fs::File::create(path)?;
     writeln!(

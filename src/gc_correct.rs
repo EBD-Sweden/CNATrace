@@ -22,6 +22,7 @@ use crate::io::{BinCount, CorrectedBin};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum GcMethod {
+    None,
     Loess,
     Quantile,
     Modal,
@@ -32,13 +33,14 @@ pub enum GcMethod {
 impl GcMethod {
     pub fn from_str(s: &str) -> Result<Self> {
         match s.to_lowercase().as_str() {
+            "none" => Ok(Self::None),
             "loess" => Ok(Self::Loess),
             "quantile" => Ok(Self::Quantile),
             "modal" => Ok(Self::Modal),
             "markov" => Ok(Self::Markov),
             "hmm" => Ok(Self::Hmm),
             other => bail!(
-                "Unknown GC correction method '{}'. Options: loess, quantile, modal, markov, hmm",
+                "Unknown GC correction method '{}'. Options: none, loess, quantile, modal, markov, hmm",
                 other
             ),
         }
@@ -46,6 +48,7 @@ impl GcMethod {
 
     pub fn name(&self) -> &'static str {
         match self {
+            Self::None => "none",
             Self::Loess => "loess",
             Self::Quantile => "quantile",
             Self::Modal => "modal",
@@ -79,6 +82,7 @@ pub fn gc_correct_with_seqs(
         .collect();
 
     let corrected = match method {
+        GcMethod::None => bins.iter().map(|b| b.count as f64).collect(),
         GcMethod::Loess => correct_loess(bins, &gc_per_bin),
         GcMethod::Quantile => correct_quantile(bins, &gc_per_bin),
         GcMethod::Modal => correct_modal(bins, &gc_per_bin),
@@ -90,11 +94,16 @@ pub fn gc_correct_with_seqs(
 }
 
 /// Convenience wrapper: load FASTA then correct. Use for single-method calls.
+/// When method is `None`, fasta_path is ignored.
 pub fn gc_correct(
     bins: &[BinCount],
     fasta_path: &str,
     method: &GcMethod,
 ) -> Result<Vec<CorrectedBin>> {
+    if *method == GcMethod::None {
+        let corrected: Vec<f64> = bins.iter().map(|b| b.count as f64).collect();
+        return to_log2_ratios(bins, &corrected);
+    }
     let seqs = read_fasta(fasta_path)?;
     gc_correct_with_seqs(bins, &seqs, method)
 }
@@ -106,6 +115,7 @@ pub fn gc_correct(
 /// All tunable parameters for each method — used by the grid-search subcommand.
 #[derive(Debug, Clone)]
 pub enum GcParams {
+    None,
     Loess {
         span: f64,
     },
@@ -131,6 +141,7 @@ pub enum GcParams {
 impl GcParams {
     pub fn label(&self) -> String {
         match self {
+            Self::None => "none".to_string(),
             Self::Loess { span } => format!("span={span:.2}"),
             Self::Quantile {
                 n_buckets,
@@ -183,6 +194,7 @@ pub fn gc_correct_with_seqs_params(
             self_trans,
         } => correct_hmm_p(bins, *n_states, *iters, *self_trans),
         GcParams::Markov { weight } => correct_markov_p(bins, seqs, *weight),
+        GcParams::None => bins.iter().map(|b| b.count as f64).collect(),
     };
 
     to_log2_ratios(bins, &corrected)
@@ -500,21 +512,28 @@ fn loess_predict(xs: &[f64], ys: &[f64], queries: &[f64], span: f64) -> Vec<f64>
 }
 
 fn correct_loess(bins: &[BinCount], gc: &[f64]) -> Vec<f64> {
+    // Fit in log2 space so extreme amplifications don't skew the GC curve.
     let (xs, ys): (Vec<f64>, Vec<f64>) = bins
         .iter()
         .zip(gc)
         .filter(|(b, _)| b.count > 0)
-        .map(|(b, &g)| (g, b.count as f64))
+        .map(|(b, &g)| (g, (b.count as f64).log2()))
         .unzip();
 
     if xs.is_empty() {
         return vec![1.0; bins.len()];
     }
 
-    let predicted = loess_predict(&xs, &ys, gc, 0.3);
+    let predicted_log2 = loess_predict(&xs, &ys, gc, 0.3);
     bins.iter()
-        .zip(&predicted)
-        .map(|(b, &p)| if p > 0.0 { b.count as f64 / p } else { 0.0 })
+        .zip(&predicted_log2)
+        .map(|(b, &p)| {
+            if b.count > 0 {
+                b.count as f64 / 2f64.powf(p)
+            } else {
+                0.0
+            }
+        })
         .collect()
 }
 

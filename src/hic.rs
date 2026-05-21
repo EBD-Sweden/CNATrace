@@ -100,20 +100,38 @@ fn read_header(file: &mut File) -> Result<HicHeader> {
     }
 
     let version = file.read_i32::<LittleEndian>()?;
-    let master_index = file.read_i64::<LittleEndian>()? as u64;
+    let master_raw = file.read_i64::<LittleEndian>()?;
+    anyhow::ensure!(
+        master_raw >= 0,
+        "corrupt .hic: negative master index offset"
+    );
+    let master_index = master_raw as u64;
     let _genome = read_cstring(file)?;
 
     let n_attributes = file.read_i32::<LittleEndian>()?;
+    anyhow::ensure!(n_attributes >= 0, "corrupt .hic: negative attribute count");
     for _ in 0..n_attributes {
         let _key = read_cstring(file)?;
         let _value = read_cstring(file)?;
     }
 
     let n_chromosomes = file.read_i32::<LittleEndian>()?;
+    anyhow::ensure!(
+        n_chromosomes >= 0,
+        "corrupt .hic: negative chromosome count"
+    );
     let mut chromosomes = Vec::with_capacity(n_chromosomes as usize);
     for idx in 0..n_chromosomes {
         let name = read_cstring(file)?;
-        let length = file.read_i32::<LittleEndian>()? as u64;
+        let length = if version >= 9 {
+            let v = file.read_i64::<LittleEndian>()?;
+            anyhow::ensure!(v >= 0, "corrupt .hic: negative chromosome length");
+            v as u64
+        } else {
+            let v = file.read_i32::<LittleEndian>()?;
+            anyhow::ensure!(v >= 0, "corrupt .hic: negative chromosome length");
+            v as u64
+        };
         chromosomes.push(Chromosome {
             index: idx,
             name,
@@ -147,13 +165,15 @@ fn read_pair_offsets(file: &mut File, master_index: u64) -> Result<HashMap<Strin
     file.seek(SeekFrom::Start(master_index))?;
     let _n_bytes = file.read_i32::<LittleEndian>()?;
     let n_entries = file.read_i32::<LittleEndian>()?;
+    anyhow::ensure!(n_entries >= 0, "corrupt .hic: negative pair entry count");
 
     let mut offsets = HashMap::with_capacity(n_entries as usize);
     for _ in 0..n_entries {
         let key = read_cstring(file)?;
-        let filepos = file.read_i64::<LittleEndian>()? as u64;
+        let raw = file.read_i64::<LittleEndian>()?;
+        anyhow::ensure!(raw >= 0, "corrupt .hic: negative pair file offset");
         let _size_in_bytes = file.read_i32::<LittleEndian>()?;
-        offsets.insert(key, filepos);
+        offsets.insert(key, raw as u64);
     }
     Ok(offsets)
 }

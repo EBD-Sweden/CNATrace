@@ -24,7 +24,7 @@ params.bam_dir     = null
 params.fasta       = null
 params.bin_size    = 50000
 params.method      = 'hmm'
-params.outdir      = '/mnt/postgres-data/cnunify/results'
+params.outdir      = 'results'
 params.help        = false
 
 

@@ -38,7 +38,7 @@ fn collect_recursive(dir: &Path, out: &mut Vec<RunSummary>) -> Result<()> {
     Ok(())
 }
 
-pub fn write_run_summaries_tsv(path: &str, summaries: &[RunSummary]) -> Result<()> {
+pub fn write_run_summaries_tsv(path: impl AsRef<Path>, summaries: &[RunSummary]) -> Result<()> {
     let mut wtr = WriterBuilder::new().delimiter(b'\t').from_path(path)?;
     for summary in summaries {
         wtr.serialize(summary)?;
@@ -47,7 +47,7 @@ pub fn write_run_summaries_tsv(path: &str, summaries: &[RunSummary]) -> Result<(
     Ok(())
 }
 
-pub fn write_run_summaries_json(path: &str, summaries: &[RunSummary]) -> Result<()> {
+pub fn write_run_summaries_json(path: impl AsRef<Path>, summaries: &[RunSummary]) -> Result<()> {
     let text = serde_json::to_string_pretty(summaries)?;
     fs::write(path, text)?;
     Ok(())
@@ -71,6 +71,7 @@ mod tests {
             assay: Some("WGS".to_string()),
             reference: Some("hg38".to_string()),
             bin_size: 50_000,
+            min_mapq: 0,
             method: "hmm".to_string(),
             output_profile: format!("/results/{sample_id}/{sample_id}.cn_profile.tsv"),
             n_bins: 2,
