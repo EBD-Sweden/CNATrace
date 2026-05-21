@@ -1,0 +1,4 @@
+sample_id	input_type	input_path	fasta	bin_size	method	assay	reference
+K562_WGS	bam	/path/to/bam/K562_WGS.sorted.bam	/path/to/ref/hg38.fa	50000	hmm	WGS	hg38
+K562_ATAC	bam	/path/to/bam/K562_ATAC.sorted.bam	/path/to/ref/hg38.fa	50000	hmm	ATAC	hg38
+sample_hic	hic	/path/to/hic/sample.hic	/path/to/ref/hg38.fa	50000	hmm	HiC	hg38

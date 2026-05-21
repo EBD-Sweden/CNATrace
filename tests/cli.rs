@@ -1,0 +1,473 @@
+use std::fs;
+use std::io::Write;
+
+use assert_cmd::Command;
+use byteorder::{LittleEndian, WriteBytesExt};
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
+use predicates::prelude::*;
+use tempfile::{tempdir, NamedTempFile};
+
+#[test]
+fn run_requires_exactly_one_input_source() {
+    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    cmd.args(["run", "--fasta", "dummy.fa", "--output", "out.tsv"]);
+    cmd.assert().failure().stderr(predicate::str::contains(
+        "Provide exactly one of --bam, --cool, or --hic",
+    ));
+
+    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    cmd.args([
+        "run", "--bam", "a.bam", "--cool", "b.cool", "--fasta", "dummy.fa", "--output", "out.tsv",
+    ]);
+    cmd.assert().failure().stderr(predicate::str::contains(
+        "Provide exactly one of --bam, --cool, or --hic",
+    ));
+}
+
+#[test]
+fn run_rejects_missing_input_file() {
+    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    cmd.args([
+        "run",
+        "--bam",
+        "/nonexistent/sample.bam",
+        "--fasta",
+        "/nonexistent/ref.fa",
+        "--output",
+        "out.tsv",
+    ]);
+    cmd.assert()
+        .failure()
+        .stderr(predicate::str::contains("--bam file not found"));
+}
+
+#[test]
+fn run_rejects_missing_fasta_file() {
+    let dir = tempdir().unwrap();
+    let fake_bam = dir.path().join("test.bam");
+    fs::write(&fake_bam, b"fake").unwrap();
+
+    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    cmd.args([
+        "run",
+        "--bam",
+        fake_bam.to_str().unwrap(),
+        "--fasta",
+        "/nonexistent/ref.fa",
+        "--output",
+        "out.tsv",
+    ]);
+    cmd.assert()
+        .failure()
+        .stderr(predicate::str::contains("--fasta file not found"));
+}
+
+#[test]
+fn correct_cli_generates_output_from_counts_and_fasta() {
+    let dir = tempdir().unwrap();
+    let counts = dir.path().join("counts.tsv");
+    let fasta = dir.path().join("mini.fa");
+    let output = dir.path().join("corrected.tsv");
+
+    fs::write(
+        &counts,
+        concat!(
+            "chrom\tstart\tend\tcount\tgc\n",
+            "chr1\t0\t4\t10\t0.0\n",
+            "chr1\t4\t8\t20\t0.0\n",
+            "chr1\t8\t12\t10\t0.0\n",
+        ),
+    )
+    .unwrap();
+    fs::write(&fasta, ">chr1\nACGTACGTACGT\n").unwrap();
+
+    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    cmd.args([
+        "correct",
+        "--counts",
+        counts.to_str().unwrap(),
+        "--fasta",
+        fasta.to_str().unwrap(),
+        "--output",
+        output.to_str().unwrap(),
+        "--method",
+        "loess",
+    ]);
+    cmd.assert().success();
+
+    let content = fs::read_to_string(output).unwrap();
+    assert!(content.contains("chrom\tstart\tend\tlog2_ratio"));
+    assert!(content.contains("chr1\t0\t4"));
+}
+
+#[test]
+fn segment_and_call_cli_round_trip_on_synthetic_data() {
+    let dir = tempdir().unwrap();
+    let corrected = dir.path().join("corrected.tsv");
+    let segments = dir.path().join("segments.tsv");
+    let calls = dir.path().join("calls.tsv");
+
+    fs::write(
+        &corrected,
+        concat!(
+            "chrom\tstart\tend\tlog2_ratio\n",
+            "chr1\t0\t50\t0.0\n",
+            "chr1\t50\t100\t0.0\n",
+            "chr1\t100\t150\t0.0\n",
+            "chr1\t150\t200\t0.0\n",
+            "chr1\t200\t250\t0.0\n",
+            "chr1\t250\t300\t2.0\n",
+            "chr1\t300\t350\t2.0\n",
+            "chr1\t350\t400\t2.0\n",
+            "chr1\t400\t450\t2.0\n",
+            "chr1\t450\t500\t2.0\n",
+        ),
+    )
+    .unwrap();
+
+    let mut segment_cmd = Command::cargo_bin("cnunify").unwrap();
+    segment_cmd.args([
+        "segment",
+        "--corrected",
+        corrected.to_str().unwrap(),
+        "--output",
+        segments.to_str().unwrap(),
+    ]);
+    segment_cmd.assert().success();
+
+    let mut call_cmd = Command::cargo_bin("cnunify").unwrap();
+    call_cmd.args([
+        "call",
+        "--segments",
+        segments.to_str().unwrap(),
+        "--output",
+        calls.to_str().unwrap(),
+    ]);
+    call_cmd.assert().success();
+
+    let content = fs::read_to_string(calls).unwrap();
+    assert!(content.contains("cn_state"));
+    assert!(content.contains("chr1"));
+}
+
+#[test]
+fn run_cool_output_dir_writes_contract_files() {
+    let dir = tempdir().unwrap();
+    let cool = build_minimal_cool_file(false);
+    let fasta = dir.path().join("mini.fa");
+    let output_dir = dir.path().join("cool_out");
+
+    fs::write(&fasta, ">chr1\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n").unwrap();
+
+    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    cmd.args([
+        "run",
+        "--cool",
+        cool.path().to_str().unwrap(),
+        "--fasta",
+        fasta.to_str().unwrap(),
+        "--bin-size",
+        "50",
+        "--method",
+        "hmm",
+        "--sample-id",
+        "test_cool",
+        "--assay",
+        "HiC",
+        "--reference",
+        "hg38",
+        "--output-dir",
+        output_dir.to_str().unwrap(),
+    ]);
+    cmd.assert().success();
+
+    let profile = output_dir.join("test_cool.cn_profile.tsv");
+    let manifest = output_dir.join("run_manifest.tsv");
+    let summary = output_dir.join("run_summary.json");
+
+    assert!(profile.exists());
+    assert!(manifest.exists());
+    assert!(summary.exists());
+
+    let summary_text = fs::read_to_string(summary).unwrap();
+    assert!(summary_text.contains("\"sample_id\": \"test_cool\""));
+    assert!(summary_text.contains("\"input_type\": \"cool\""));
+}
+
+#[test]
+fn run_hic_output_dir_writes_contract_files() {
+    let dir = tempdir().unwrap();
+    let hic = build_minimal_hic_file();
+    let fasta = dir.path().join("mini.fa");
+    let output_dir = dir.path().join("sample_out");
+
+    fs::write(&fasta, ">chr1\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n").unwrap();
+
+    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    cmd.args([
+        "run",
+        "--hic",
+        hic.path().to_str().unwrap(),
+        "--fasta",
+        fasta.to_str().unwrap(),
+        "--bin-size",
+        "60",
+        "--method",
+        "hmm",
+        "--sample-id",
+        "test_hic",
+        "--assay",
+        "HiC",
+        "--reference",
+        "hg38",
+        "--output-dir",
+        output_dir.to_str().unwrap(),
+    ]);
+    cmd.assert().success();
+
+    let profile = output_dir.join("test_hic.cn_profile.tsv");
+    let manifest = output_dir.join("run_manifest.tsv");
+    let summary = output_dir.join("run_summary.json");
+
+    assert!(profile.exists());
+    assert!(manifest.exists());
+    assert!(summary.exists());
+
+    let manifest_text = fs::read_to_string(manifest).unwrap();
+    assert!(manifest_text.contains("sample_id\ttest_hic"));
+    assert!(manifest_text.contains("assay\tHiC"));
+
+    let summary_text = fs::read_to_string(summary).unwrap();
+    assert!(summary_text.contains("\"sample_id\": \"test_hic\""));
+    assert!(summary_text.contains("\"input_type\": \"hic\""));
+    assert!(summary_text.contains("\"runtime_total_s\":"));
+    assert!(summary_text.contains("\"cn_state_2\":"));
+}
+
+#[test]
+fn summarize_runs_aggregates_run_summary_files() {
+    let dir = tempdir().unwrap();
+    let results_dir = dir.path().join("results");
+    let sample_a = results_dir.join("sample_a");
+    let sample_b = results_dir.join("nested/sample_b");
+    fs::create_dir_all(&sample_a).unwrap();
+    fs::create_dir_all(&sample_b).unwrap();
+
+    fs::write(
+        sample_a.join("run_summary.json"),
+        r#"{
+  "sample_id": "sample_a",
+  "input_type": "bam",
+  "input_path": "/data/sample_a.bam",
+  "fasta": "/ref/hg38.fa",
+  "assay": "WGS",
+  "reference": "hg38",
+  "bin_size": 50000,
+  "method": "hmm",
+  "output_profile": "/results/sample_a/sample_a.cn_profile.tsv",
+  "n_bins": 10,
+  "n_segments": 2,
+  "n_calls": 2
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        sample_b.join("run_summary.json"),
+        r#"{
+  "sample_id": "sample_b",
+  "input_type": "hic",
+  "input_path": "/data/sample_b.hic",
+  "fasta": "/ref/hg38.fa",
+  "assay": "HiC",
+  "reference": "hg38",
+  "bin_size": 50000,
+  "method": "hmm",
+  "output_profile": "/results/sample_b/sample_b.cn_profile.tsv",
+  "n_bins": 12,
+  "n_segments": 3,
+  "n_calls": 3
+}"#,
+    )
+    .unwrap();
+
+    let out = results_dir.join("run_summaries.tsv");
+    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    cmd.args([
+        "summarize-runs",
+        "--results-dir",
+        results_dir.to_str().unwrap(),
+        "--output",
+        out.to_str().unwrap(),
+    ]);
+    cmd.assert().success();
+
+    let text = fs::read_to_string(out).unwrap();
+    assert!(text.contains("sample_id\tinput_type"));
+    assert!(text.contains("sample_a\tbam"));
+    assert!(text.contains("sample_b\thic"));
+}
+
+fn build_minimal_cool_file(as_mcool: bool) -> NamedTempFile {
+    use hdf5::types::{FixedAscii, VarLenUnicode};
+    use hdf5::File;
+    use std::str::FromStr;
+
+    let file = NamedTempFile::new().unwrap();
+    let h5 = File::create(file.path()).unwrap();
+
+    let group = if as_mcool {
+        let resolutions = h5.create_group("resolutions").unwrap();
+        resolutions.create_group("50").unwrap()
+    } else {
+        h5.group("/").unwrap()
+    };
+
+    group
+        .new_attr::<u64>()
+        .create("bin-size")
+        .unwrap()
+        .write_scalar(&50)
+        .unwrap();
+    let storage_mode = VarLenUnicode::from_str("symmetric-upper").unwrap();
+    group
+        .new_attr::<VarLenUnicode>()
+        .create("storage-mode")
+        .unwrap()
+        .write_scalar(&storage_mode)
+        .unwrap();
+
+    let chroms = group.create_group("chroms").unwrap();
+    chroms
+        .new_dataset_builder()
+        .with_data(&[FixedAscii::<4>::from_ascii("chr1").unwrap()])
+        .create("name")
+        .unwrap();
+    chroms
+        .new_dataset_builder()
+        .with_data(&[100u64])
+        .create("length")
+        .unwrap();
+
+    let bins = group.create_group("bins").unwrap();
+    bins.new_dataset_builder()
+        .with_data(&[0u32, 0u32])
+        .create("chrom")
+        .unwrap();
+    bins.new_dataset_builder()
+        .with_data(&[0u64, 50u64])
+        .create("start")
+        .unwrap();
+    bins.new_dataset_builder()
+        .with_data(&[50u64, 100u64])
+        .create("end")
+        .unwrap();
+
+    let pixels = group.create_group("pixels").unwrap();
+    pixels
+        .new_dataset_builder()
+        .with_data(&[0u64, 0u64, 1u64])
+        .chunk((3,))
+        .deflate(1)
+        .create("bin1_id")
+        .unwrap();
+    pixels
+        .new_dataset_builder()
+        .with_data(&[0u64, 1u64, 1u64])
+        .chunk((3,))
+        .deflate(1)
+        .create("bin2_id")
+        .unwrap();
+    pixels
+        .new_dataset_builder()
+        .with_data(&[5u32, 2u32, 3u32])
+        .chunk((3,))
+        .deflate(1)
+        .create("count")
+        .unwrap();
+
+    file
+}
+
+fn build_minimal_hic_file() -> NamedTempFile {
+    let mut payload = Vec::new();
+    payload.write_i32::<LittleEndian>(3).unwrap();
+    payload.write_i32::<LittleEndian>(0).unwrap();
+    payload.write_i32::<LittleEndian>(0).unwrap();
+    payload.write_i8(0).unwrap();
+    payload.write_i8(1).unwrap();
+    payload.write_i16::<LittleEndian>(2).unwrap();
+    payload.write_i16::<LittleEndian>(0).unwrap();
+    payload.write_i16::<LittleEndian>(2).unwrap();
+    payload.write_i16::<LittleEndian>(0).unwrap();
+    payload.write_i16::<LittleEndian>(5).unwrap();
+    payload.write_i16::<LittleEndian>(1).unwrap();
+    payload.write_i16::<LittleEndian>(2).unwrap();
+    payload.write_i16::<LittleEndian>(1).unwrap();
+    payload.write_i16::<LittleEndian>(1).unwrap();
+    payload.write_i16::<LittleEndian>(1).unwrap();
+    payload.write_i16::<LittleEndian>(3).unwrap();
+
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&payload).unwrap();
+    let compressed_block = encoder.finish().unwrap();
+
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"HIC\0");
+    bytes.write_i32::<LittleEndian>(8).unwrap();
+    bytes.write_i64::<LittleEndian>(0).unwrap();
+    bytes.extend_from_slice(b"test\0");
+    bytes.write_i32::<LittleEndian>(0).unwrap();
+    bytes.write_i32::<LittleEndian>(1).unwrap();
+    bytes.extend_from_slice(b"chr1\0");
+    bytes.write_i32::<LittleEndian>(100).unwrap();
+    bytes.write_i32::<LittleEndian>(1).unwrap();
+    bytes.write_i32::<LittleEndian>(50).unwrap();
+
+    let master_index = bytes.len() as u64;
+
+    bytes.write_i32::<LittleEndian>(0).unwrap();
+    bytes.write_i32::<LittleEndian>(1).unwrap();
+    bytes.extend_from_slice(b"0_0\0");
+    let pair_offset_placeholder = bytes.len();
+    bytes.write_i64::<LittleEndian>(0).unwrap();
+    bytes.write_i32::<LittleEndian>(0).unwrap();
+
+    let pair_offset = bytes.len() as u64;
+    bytes.write_i32::<LittleEndian>(0).unwrap();
+    bytes.write_i32::<LittleEndian>(0).unwrap();
+    bytes.write_i32::<LittleEndian>(1).unwrap();
+    bytes.extend_from_slice(b"BP\0");
+    for _ in 0..5 {
+        bytes.write_i32::<LittleEndian>(0).unwrap();
+    }
+    bytes.write_i32::<LittleEndian>(50).unwrap();
+    bytes.write_i32::<LittleEndian>(2).unwrap();
+    bytes.write_i32::<LittleEndian>(2).unwrap();
+    bytes.write_i32::<LittleEndian>(1).unwrap();
+    bytes.write_i32::<LittleEndian>(0).unwrap();
+    let block_offset_placeholder = bytes.len();
+    bytes.write_i64::<LittleEndian>(0).unwrap();
+    bytes
+        .write_i32::<LittleEndian>(compressed_block.len() as i32)
+        .unwrap();
+
+    let block_offset = bytes.len() as u64;
+    bytes.extend_from_slice(&compressed_block);
+
+    {
+        let mut cur = std::io::Cursor::new(&mut bytes);
+        cur.set_position(4);
+        cur.write_i32::<LittleEndian>(8).unwrap();
+        cur.write_i64::<LittleEndian>(master_index as i64).unwrap();
+        cur.set_position(pair_offset_placeholder as u64);
+        cur.write_i64::<LittleEndian>(pair_offset as i64).unwrap();
+        cur.set_position(block_offset_placeholder as u64);
+        cur.write_i64::<LittleEndian>(block_offset as i64).unwrap();
+    }
+
+    let mut file = NamedTempFile::new().unwrap();
+    file.write_all(&bytes).unwrap();
+    file.flush().unwrap();
+    file
+}
