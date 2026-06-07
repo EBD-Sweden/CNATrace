@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 
 mod benchmark;
 mod call;
+mod compare;
 mod cool;
 mod count;
 mod final_benchmark;
@@ -353,6 +354,22 @@ enum Commands {
         /// Minimum BAM mapping quality. 0 = no filter.
         #[arg(long, default_value = "0")]
         min_mapq: u8,
+    },
+
+    /// Compare two cn_profile.tsv files for cross-modality CN consistency.
+    Compare {
+        /// First cn_profile.tsv (any modality: WGS, Hi-C, ATAC, …).
+        #[arg(long)]
+        profile_a: String,
+        /// Second cn_profile.tsv (any modality).
+        #[arg(long)]
+        profile_b: String,
+        /// Rebin resolution in bp for comparison (default 1 Mb).
+        #[arg(long, default_value = "1000000")]
+        bin_size: u64,
+        /// Optional TSV output path for per-chromosome metrics.
+        #[arg(long)]
+        output: Option<String>,
     },
 
     /// Aggregate per-sample run_summary.json files from a results tree.
@@ -717,6 +734,15 @@ timepoints for CN inference and interpret results with caution."
             final_benchmark::run_final_benchmark(
                 &bam, &fasta, bin_size, &truth, &grid_best, &outdir, min_mapq,
             )?;
+        }
+
+        Commands::Compare {
+            profile_a,
+            profile_b,
+            bin_size,
+            output,
+        } => {
+            compare::run_compare(&profile_a, &profile_b, bin_size, output.as_deref())?;
         }
 
         Commands::SummarizeRuns {
