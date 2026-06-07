@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+"""
+Generate a self-contained MultiQC-style HTML report for a CNATrace run.
+
+Usage:
+    python generate_report.py <cn_profile.tsv> [output.html]
+
+If cn_bins.tsv exists alongside the profile, bin-level scatter is included.
+If run_summary.json exists alongside the profile, metadata is shown.
+"""
+
+import sys, csv, json
+from pathlib import Path
+
+CHROM_ORDER = [
+    'chr1','chr2','chr3','chr4','chr5','chr6','chr7','chr8','chr9','chr10',
+    'chr11','chr12','chr13','chr14','chr15','chr16','chr17','chr18','chr19',
+    'chr20','chr21','chr22','chrX','chrY',
+]
+
+CHROM_SIZES = {
+    'chr1':248956422,'chr2':242193529,'chr3':198295559,'chr4':190214555,
+    'chr5':181538259,'chr6':170805979,'chr7':159345973,'chr8':145138636,
+    'chr9':138394717,'chr10':133797422,'chr11':135086622,'chr12':133275309,
+    'chr13':114364328,'chr14':107043718,'chr15':101991189,'chr16':90338345,
+    'chr17':83257441,'chr18':80373285,'chr19':58617616,'chr20':64444167,
+    'chr21':46709983,'chr22':50818468,'chrX':156040895,'chrY':57227415,
+}
+
+MOUSE_CHROM_ORDER = [
+    'chr1','chr2','chr3','chr4','chr5','chr6','chr7','chr8','chr9','chr10',
+    'chr11','chr12','chr13','chr14','chr15','chr16','chr17','chr18','chr19',
+    'chrX','chrY',
+]
+
+MOUSE_CHROM_SIZES = {
+    'chr1':195471971,'chr2':182113224,'chr3':160039680,'chr4':156508116,
+    'chr5':151834684,'chr6':149736546,'chr7':145441459,'chr8':129401213,
+    'chr9':124595110,'chr10':130694993,'chr11':122082543,'chr12':120129022,
+    'chr13':120421639,'chr14':124902244,'chr15':104043685,'chr16':98207768,
+    'chr17':94987271,'chr18':90702639,'chr19':61431566,
+    'chrX':171031299,'chrY':91744698,
+}
+
+
+def load_tsv(path, fields):
+    rows = []
+    with open(path, newline='') as f:
+        reader = csv.DictReader(f, delimiter='\t')
+        for row in reader:
+            try:
+                rows.append({k: conv(row[k]) for k, conv in fields.items()})
+            except (KeyError, ValueError):
+                continue
+    return rows
+
+
+def fmt_bp(bp):
+    if bp >= 1e6:
+        return f"{bp/1e6:.1f} Mb"
+    if bp >= 1e3:
+        return f"{bp/1e3:.0f} kb"
+    return f"{bp} bp"
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(__doc__)
+        sys.exit(1)
+
+    profile_path = Path(sys.argv[1]).resolve()
+    if len(sys.argv) > 2:
+        output_path = Path(sys.argv[2]).resolve()
+    else:
+        stem = profile_path.name.replace('.cn_profile.tsv', '').replace('.tsv', '')
+        output_path = profile_path.parent / f"{stem}.report.html"
+
+    segments = load_tsv(profile_path, {
+        'chrom': str, 'start': int, 'end': int,
+        'log2_ratio': float, 'cn_state': int,
+    })
+
+    bins_path = profile_path.parent / profile_path.name.replace('.cn_profile.tsv', '.cn_bins.tsv')
+    bins = []
+    if bins_path.exists():
+        bins = load_tsv(bins_path, {
+            'chrom': str, 'start': int, 'end': int, 'log2_ratio': float,
+        })
+
+    summary = {}
+    summary_path = profile_path.parent / 'run_summary.json'
+    if summary_path.exists():
+        try:
+            summary = json.loads(summary_path.read_text())
+        except Exception:
+            pass
+
+    sample_name = summary.get('sample_id') or profile_path.stem.replace('.cn_profile', '')
+
+    # detect species from reference field or chrom set
+    ref = summary.get('reference', '') or summary.get('fasta', '')
+    is_mouse = 'mm10' in ref or 'mm9' in ref or 'GRCm' in ref
+    chrom_order = MOUSE_CHROM_ORDER if is_mouse else CHROM_ORDER
+    chrom_sizes  = MOUSE_CHROM_SIZES  if is_mouse else CHROM_SIZES
+
+    dels  = sum(1 for s in segments if s['cn_state'] < 2)
+    gains = sum(1 for s in segments if s['cn_state'] > 2)
+    amps  = sum(1 for s in segments if s['cn_state'] >= 5)
+
+    html = build_html(
+        sample_name=sample_name,
+        segments=segments,
+        bins=bins,
+        dels=dels, gains=gains, amps=amps,
+        summary=summary,
+        chrom_order=chrom_order,
+        chrom_sizes=chrom_sizes,
+    )
+    output_path.write_text(html, encoding='utf-8')
+    print(f"Report → {output_path}")
+
+
+def build_html(sample_name, segments, bins, dels, gains, amps,
+               summary, chrom_order, chrom_sizes):
+
+    seg_json   = json.dumps(segments)
+    bins_json  = json.dumps(bins) if bins else 'null'
+    co_json    = json.dumps(chrom_order)
+    cs_json    = json.dumps(chrom_sizes)
+    n_seg      = len(segments)
+    n_bins     = len(bins)
+    bin_size   = summary.get('bin_size', '')
+    assay      = summary.get('assay', '')
+    method     = summary.get('method_used') or summary.get('method', '')
+    reference  = summary.get('reference') or ''
+    gc_r2      = summary.get('gc_bias_r2', '')
+    gc_skip    = summary.get('gc_skipped_due_to_weak_bias', None)
+    runtime    = summary.get('runtime_total_s', '')
+
+    meta_rows = ''
+    if summary:
+        def row(label, val):
+            return f'<tr><td class="ml">{label}</td><td class="mv">{val}</td></tr>'
+        if assay:      meta_rows += row('Assay', assay)
+        if reference:  meta_rows += row('Reference', reference)
+        if bin_size:   meta_rows += row('Bin size', fmt_bp(bin_size))
+        if method:
+            gc_note = ''
+            if gc_skip is True:
+                gc_note = f' <span class="badge">GC skipped (r²={float(gc_r2):.4f} &lt; 0.3)</span>'
+            elif gc_r2 != '':
+                gc_note = f' <span class="badge">r²={float(gc_r2):.4f}</span>'
+            meta_rows += row('GC correction', method + gc_note)
+        if runtime:    meta_rows += row('Runtime', f'{float(runtime):.1f} s')
+        meta_rows += row('Segments', f'{n_seg:,}')
+        if n_bins:     meta_rows += row('Bins', f'{n_bins:,}')
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CNATrace — {sample_name}</title>
+<style>
+*,*::before,*::after{{box-sizing:border-box;margin:0;padding:0}}
+body{{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f5f6fa;color:#212529;font-size:14px}}
+a{{color:#0d6efd}}
+/* ── header ── */
+.hdr{{background:#343a40;color:#fff;padding:14px 32px;display:flex;align-items:center;gap:16px}}
+.hdr-logo{{font-size:18px;font-weight:700;letter-spacing:.5px;color:#adb5bd}}
+.hdr-logo span{{color:#fff}}
+.hdr-title{{font-size:15px;font-weight:600}}
+.hdr-sub{{font-size:12px;color:#adb5bd;margin-top:2px}}
+/* ── layout ── */
+.wrap{{max-width:1400px;margin:0 auto;padding:24px 32px}}
+/* ── stats ── */
+.stats{{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:20px}}
+.sc{{background:#fff;border:1px solid #dee2e6;border-radius:6px;padding:12px 18px;min-width:120px}}
+.sc-label{{font-size:11px;color:#6c757d;text-transform:uppercase;letter-spacing:.5px}}
+.sc-value{{font-size:22px;font-weight:700;margin-top:2px;color:#212529}}
+.sc-value.red{{color:#dc3545}}.sc-value.blue{{color:#0d6efd}}.sc-value.gold{{color:#fd7e14}}
+/* ── plot card ── */
+.card{{background:#fff;border:1px solid #dee2e6;border-radius:6px;padding:16px;margin-bottom:20px}}
+.card-title{{font-size:13px;font-weight:600;color:#495057;margin-bottom:12px}}
+#genome-view{{width:100%;height:360px;position:relative}}
+#scatter-canvas{{width:100%;height:100%;display:block}}
+/* ── legend ── */
+.legend{{display:flex;gap:20px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:#495057}}
+.li{{display:flex;align-items:center;gap:6px}}
+.li-dot{{width:10px;height:10px;border-radius:50%;background:#aaa;opacity:.7}}
+.li-line{{width:22px;height:3px;border-radius:2px;background:#ef4444}}
+/* ── meta table ── */
+.meta-table{{border-collapse:collapse;width:100%;font-size:13px}}
+.meta-table td{{padding:6px 12px;border-bottom:1px solid #f0f0f0}}
+.ml{{color:#6c757d;white-space:nowrap;width:160px}}
+.mv{{color:#212529;font-weight:500}}
+.badge{{background:#e9ecef;color:#495057;font-size:11px;padding:1px 6px;border-radius:3px;font-weight:normal}}
+/* ── footer ── */
+.footer{{font-size:11px;color:#adb5bd;text-align:center;padding:20px 0}}
+</style>
+</head>
+<body>
+<div class="hdr">
+  <div>
+    <div class="hdr-logo"><span>CNA</span>Trace</div>
+  </div>
+  <div>
+    <div class="hdr-title">{sample_name}</div>
+    <div class="hdr-sub">Copy-number profile report</div>
+  </div>
+</div>
+<div class="wrap">
+  <div class="stats">
+    <div class="sc"><div class="sc-label">Segments</div><div class="sc-value">{n_seg:,}</div></div>
+    <div class="sc"><div class="sc-label">Deletions (CN&lt;2)</div><div class="sc-value red">{dels:,}</div></div>
+    <div class="sc"><div class="sc-label">Gains (CN&gt;2)</div><div class="sc-value blue">{gains:,}</div></div>
+    <div class="sc"><div class="sc-label">Amplifications (CN≥5)</div><div class="sc-value gold">{amps:,}</div></div>
+    {"" if not n_bins else f'<div class="sc"><div class="sc-label">Bins</div><div class="sc-value">{n_bins:,}</div></div>'}
+  </div>
+
+  <div class="card">
+    <div class="card-title">Genome-wide CN profile</div>
+    <div id="genome-view"><canvas id="scatter-canvas"></canvas></div>
+    <div class="legend">
+      <div class="li"><div class="li-dot"></div>{"Bin log₂ ratio" if n_bins else "Segment midpoint"}</div>
+      <div class="li"><div class="li-line"></div>CBS segment</div>
+    </div>
+  </div>
+
+  {"" if not meta_rows else f'''<div class="card">
+    <div class="card-title">Run metadata</div>
+    <table class="meta-table">{meta_rows}</table>
+  </div>'''}
+</div>
+<div class="footer">Generated by cnunify &mdash; <a href="https://github.com/EBD-Sweden/CNATrace">CNATrace</a></div>
+
+<script>
+const SEGMENTS   = {seg_json};
+const BINS       = {bins_json};
+const CHROM_ORDER = {co_json};
+const CHROM_SIZES = {cs_json};
+
+function fmt(bp) {{
+  if (bp >= 1e6) return (bp/1e6).toFixed(2)+' Mb';
+  if (bp >= 1e3) return (bp/1e3).toFixed(1)+' kb';
+  return bp+' bp';
+}}
+
+function render() {{
+  const byChrom = {{}};
+  for (const s of SEGMENTS) {{
+    const c = s.chrom.startsWith('chr') ? s.chrom : 'chr'+s.chrom;
+    (byChrom[c] = byChrom[c]||[]).push({{...s, chrom:c}});
+  }}
+  const chroms = CHROM_ORDER.filter(c => byChrom[c]);
+
+  let genomeLen = 0;
+  const chromOffsets = {{}};
+  for (const c of chroms) {{
+    chromOffsets[c] = genomeLen;
+    genomeLen += CHROM_SIZES[c] || byChrom[c][byChrom[c].length-1]?.end || 1;
+  }}
+
+  const dotSrc = BINS && BINS.length ? BINS : SEGMENTS.map(s => ({{...s, chrom: s.chrom.startsWith('chr')?s.chrom:'chr'+s.chrom}}));
+
+  let yMin = -2, yMax = 2;
+  for (const b of dotSrc) {{
+    if (b.log2_ratio < yMin) yMin = b.log2_ratio;
+    if (b.log2_ratio > yMax) yMax = b.log2_ratio;
+  }}
+  yMin = Math.floor(yMin - 0.5);
+  yMax = Math.ceil(yMax + 0.5);
+
+  const view = document.getElementById('genome-view');
+  const canvas = document.getElementById('scatter-canvas');
+  const dpr = window.devicePixelRatio || 1;
+  const W = view.clientWidth, H = view.clientHeight;
+  canvas.width  = W * dpr; canvas.height = H * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  const ml=56, mr=16, mt=28, mb=52;
+  const pw=W-ml-mr, ph=H-mt-mb;
+  const xPos = gp => ml + (gp/genomeLen)*pw;
+  const yPos = l2 => mt + (1-(l2-yMin)/(yMax-yMin))*ph;
+
+  /* background */
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
+
+  /* y gridlines + labels */
+  ctx.font = '11px -apple-system,BlinkMacSystemFont,sans-serif';
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (let v = yMin; v <= yMax; v++) {{
+    const y = yPos(v);
+    ctx.strokeStyle = v === 0 ? '#6b7280' : '#e5e7eb';
+    ctx.lineWidth   = v === 0 ? 1 : 0.5;
+    ctx.beginPath(); ctx.moveTo(ml, y); ctx.lineTo(W-mr, y); ctx.stroke();
+    ctx.fillStyle = '#6b7280';
+    ctx.fillText(v.toString(), ml-6, y);
+  }}
+
+  /* y-axis title */
+  ctx.save();
+  ctx.translate(13, mt+ph/2);
+  ctx.rotate(-Math.PI/2);
+  ctx.fillStyle='#6b7280'; ctx.font='11px -apple-system,sans-serif';
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText('log₂ ratio', 0, 0);
+  ctx.restore();
+
+  /* alternating chrom bands + dividers + labels */
+  ctx.font='10px -apple-system,sans-serif';
+  ctx.textAlign='center'; ctx.textBaseline='top';
+  chroms.forEach((c,i) => {{
+    const x0  = xPos(chromOffsets[c]);
+    const x1  = xPos(chromOffsets[c] + (CHROM_SIZES[c]||1));
+    const xMid = (x0+x1)/2;
+    if (i%2===1) {{ ctx.fillStyle='rgba(0,0,0,0.03)'; ctx.fillRect(x0,mt,x1-x0,ph); }}
+    ctx.strokeStyle='#d1d5db'; ctx.lineWidth=0.5;
+    ctx.beginPath(); ctx.moveTo(x0,mt); ctx.lineTo(x0,mt+ph); ctx.stroke();
+    ctx.save();
+    ctx.translate(xMid, mt+ph+5);
+    ctx.rotate(-Math.PI/4);
+    ctx.fillStyle='#374151';
+    ctx.fillText(c.replace('chr',''), 0, 0);
+    ctx.restore();
+  }});
+  ctx.strokeStyle='#d1d5db'; ctx.lineWidth=0.5;
+  ctx.beginPath(); ctx.moveTo(xPos(genomeLen),mt); ctx.lineTo(xPos(genomeLen),mt+ph); ctx.stroke();
+
+  /* layer 1: bin scatter — light grey */
+  const dotR = BINS && BINS.length ? 1.1 : 1.5;
+  ctx.fillStyle = BINS && BINS.length ? 'rgba(130,130,130,0.20)' : 'rgba(150,150,150,0.35)';
+  for (const b of dotSrc) {{
+    const c = b.chrom.startsWith('chr') ? b.chrom : 'chr'+b.chrom;
+    if (!chromOffsets.hasOwnProperty(c)) continue;
+    const mid = chromOffsets[c] + (b.start+b.end)/2;
+    const y = yPos(b.log2_ratio);
+    if (y < mt || y > mt+ph) continue;
+    ctx.beginPath(); ctx.arc(xPos(mid), y, dotR, 0, Math.PI*2); ctx.fill();
+  }}
+
+  /* layer 2: segment lines — red */
+  ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 2.5; ctx.lineCap = 'butt';
+  for (const c of chroms) {{
+    const offset = chromOffsets[c];
+    for (const s of (byChrom[c]||[])) {{
+      const y = yPos(s.log2_ratio);
+      if (y < mt || y > mt+ph) continue;
+      ctx.beginPath();
+      ctx.moveTo(xPos(offset+s.start), y);
+      ctx.lineTo(xPos(offset+s.end),   y);
+      ctx.stroke();
+    }}
+  }}
+}}
+
+window.addEventListener('load', render);
+window.addEventListener('resize', render);
+</script>
+</body>
+</html>"""
+
+
+if __name__ == '__main__':
+    main()
