@@ -73,6 +73,9 @@ mod tests {
             bin_size: 50_000,
             min_mapq: 0,
             method: "hmm".to_string(),
+            method_used: "hmm".to_string(),
+            gc_bias_r2: 0.42,
+            gc_skipped_due_to_weak_bias: false,
             output_profile: format!("/results/{sample_id}/{sample_id}.cn_profile.tsv"),
             n_bins: 2,
             n_segments: 1,
@@ -88,6 +91,8 @@ mod tests {
             cn_state_3: 0,
             cn_state_4: 0,
             cn_state_5_plus: 0,
+            cbs_t: 3.0,
+            cbs_min_bins: 5,
         }
     }
 

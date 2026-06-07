@@ -1,29 +1,26 @@
 /// Step 4 – Assign discrete CN states to segments.
 ///
-/// Default thresholds (diploid baseline = log2(1) = 0):
-///
-///   log2_ratio < -1.10  → CN 0  (homozygous deletion)
-///   log2_ratio < -0.40  → CN 1  (heterozygous deletion)
-///   log2_ratio ≤  0.30  → CN 2  (neutral / diploid)
-///   log2_ratio ≤  0.85  → CN 3  (single copy gain)
-///   log2_ratio ≤  1.30  → CN 4  (two-copy gain)
-///   log2_ratio >  1.30  → CN 5+ (high-level amplification, capped at 5)
-///
-/// These are the CNVkit defaults, reasonable starting point.
+/// Thresholds (log2 ratio → CN state):
+///   log2 < -1.10  → CN 0  (homozygous deletion)
+///   log2 < -0.40  → CN 1  (heterozygous deletion)
+///   log2 ≤  0.30  → CN 2  (neutral / diploid)
+///   log2 ≤  0.85  → CN 3  (single copy gain)
+///   log2 ≤  1.30  → CN 4  (two-copy gain)
+///   log2 >  1.30  → CN 5+ (high-level amplification)
 use anyhow::Result;
 
 use crate::io::{CnCall, Segment};
 
-fn log2_to_cn(log2_ratio: f64) -> i32 {
-    if log2_ratio < -1.10 {
+fn log2_to_cn(log2: f64) -> i32 {
+    if log2 < -1.10 {
         0
-    } else if log2_ratio < -0.40 {
+    } else if log2 < -0.40 {
         1
-    } else if log2_ratio <= 0.30 {
+    } else if log2 <= 0.30 {
         2
-    } else if log2_ratio <= 0.85 {
+    } else if log2 <= 0.85 {
         3
-    } else if log2_ratio <= 1.30 {
+    } else if log2 <= 1.30 {
         4
     } else {
         5
@@ -74,7 +71,8 @@ mod tests {
 
     #[test]
     fn call_cn_rounds_log2_ratio_to_three_decimals() {
-        let calls = call_cn(&[segment(0.12349)]).unwrap();
+        let segs = vec![segment(0.12349)];
+        let calls = call_cn(&segs).unwrap();
         assert_eq!(calls[0].log2_ratio, 0.123);
         assert_eq!(calls[0].cn_state, 2);
     }

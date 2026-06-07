@@ -19,6 +19,18 @@ mod summarize;
 use gc_correct::GcMethod;
 use io::RunSummary;
 
+/// B1: auto-select CBS t-threshold and min_bins per assay.
+/// WGS/HiC/RADICL: tight (3.0, 5) — high depth, fine segments wanted.
+/// CUTTAG: intermediate (3.5, 6) — moderate enrichment noise.
+/// ATAC/ChIP/CUTRUN: loose (4.0, 8) — sparse signal, avoid over-segmentation.
+fn auto_cbs_for_assay(assay: Option<&str>) -> (f64, usize) {
+    match assay.map(|s| s.to_ascii_uppercase()).as_deref() {
+        Some("ATAC") | Some("CHIP") | Some("CUTRUN") => (4.0, 8),
+        Some("CUTTAG") => (3.5, 6),
+        _ => (3.0, 5),
+    }
+}
+
 fn ensure_positive_bin_size(bin_size: u64) -> Result<()> {
     anyhow::ensure!(bin_size > 0, "--bin-size must be > 0");
     Ok(())
@@ -153,15 +165,55 @@ enum Commands {
         /// Optional reference label for manifest/summary metadata (e.g. hg38, mm10).
         #[arg(long)]
         reference: Option<String>,
-        /// GC correction method: none | loess | quantile | modal | markov | hmm
-        /// Use 'none' for Hi-C/contact-matrix inputs to preserve CN signal
-        #[arg(long, default_value = "loess")]
-        method: String,
+        /// GC correction method: none | loess | modal | hmm | quantile | markov
+        /// If omitted, auto-selects based on --assay (see auto_method_for_assay).
+        /// Recommended: loess (WGS/ATAC/HiC), modal (CUTTAG/RADICL), hmm (ChIP),
+        /// none (CUTRUN/RNAseq). 'quantile' and 'markov' are experimental and not
+        /// recommended for production use.
+        #[arg(long)]
+        method: Option<String>,
+        /// Skip GC correction when GC–log(coverage) r² is below this threshold.
+        /// Default 0.3 for WGS (skip when bias is absent — improves r by ~0.045).
+        /// Non-WGS assays always apply correction regardless of this value.
+        /// Ignored when --method is none.
+        #[arg(long, default_value = "0.3")]
+        gc_bias_threshold: f64,
         /// Minimum BAM mapping quality. 0 = no filter. Set to 40 to mirror the
         /// Wenjing/OLINE pipeline (sambamba mapping_quality>=40). Ignored for
         /// --cool / --hic inputs.
         #[arg(long, default_value = "0")]
         min_mapq: u8,
+        /// ENCODE-format blacklist BED file. Bins overlapping blacklisted regions
+        /// are zeroed before GC correction. Not recommended for CN calling —
+        /// benchmarking shows blacklist masking reduces accuracy across all assays.
+        /// Retained for compatibility; prefer omitting it.
+        #[arg(long)]
+        blacklist: Option<String>,
+        /// C3: zero out bins whose depth is below this fraction of the genome-wide
+        /// median depth. Removes centromeric / satellite-repeat noise.
+        /// Default 0.0 = disabled. Use 0.2 to remove the bottom 6.5% of mm10 bins.
+        #[arg(long, default_value = "0.0")]
+        min_bin_depth_fraction: f64,
+        /// A3: path to a BED file of enrichment peaks (e.g. called by MACS3/SEACR).
+        /// Peak-overlapping bins are excluded from the GC regression fit but their
+        /// counts are kept intact — the GC model learned from background bins is
+        /// applied to peak bins too. Reduces enrichment-driven GC distortion for
+        /// IP-based assays (CUT&Tag, CUT&RUN, ChIP). Requires --fasta.
+        #[arg(long)]
+        peaks: Option<String>,
+        /// B1: CBS t-statistic threshold for splitting segments. Auto-selected per
+        /// assay if omitted: WGS/HiC/RADICL → 3.0; CUTTAG → 3.5; ATAC/ChIP/CUTRUN → 4.0.
+        #[arg(long)]
+        t_threshold: Option<f64>,
+        /// B1: minimum bins per segment; splits creating smaller segments are rejected.
+        /// Auto-selected per assay if omitted: WGS/HiC/RADICL → 5; CUTTAG → 6; ATAC/ChIP/CUTRUN → 8.
+        #[arg(long)]
+        min_bins: Option<usize>,
+        /// Also write per-bin GC-corrected log2 ratios to
+        /// <output-dir>/<sample_id>.cn_bins.tsv (sibling of cn_profile.tsv).
+        /// The default cn_profile.tsv is segment-level only.
+        #[arg(long)]
+        output_bins: bool,
     },
 
     /// Step 1 – count reads per genomic bin
@@ -175,6 +227,13 @@ enum Commands {
         /// Minimum BAM mapping quality. 0 = no filter.
         #[arg(long, default_value = "0")]
         min_mapq: u8,
+        /// C2: ENCODE blacklist BED. Bins overlapping blacklisted regions are zeroed.
+        #[arg(long)]
+        blacklist: Option<String>,
+        /// C3: zero bins below this fraction of genome-wide median depth.
+        /// Default 0.0 = disabled. Use 0.2 for centromere/satellite noise removal.
+        #[arg(long, default_value = "0.0")]
+        min_bin_depth_fraction: f64,
     },
 
     /// Step 2 – GC-correct counts and produce log2 ratios
@@ -188,6 +247,10 @@ enum Commands {
         output: String,
         #[arg(long, default_value = "loess")]
         method: String,
+        /// Skip GC correction when GC–log(coverage) r² is below this threshold.
+        /// Default 0.0 = always apply. Ignored when --method is none.
+        #[arg(long, default_value = "0.0")]
+        gc_bias_threshold: f64,
     },
 
     /// Step 3 – CBS segmentation on corrected log2 ratios
@@ -196,6 +259,15 @@ enum Commands {
         corrected: String,
         #[arg(long)]
         output: String,
+        /// B1: CBS t-statistic threshold. Splits below this are not made.
+        /// Default 3.0 (WGS). Use 4.0+ for sparse assays (ATAC/ChIP) to reduce
+        /// over-segmentation at low coverage.
+        #[arg(long, default_value = "3.0")]
+        t_threshold: f64,
+        /// B1: minimum bins per segment. Splits that would create a segment
+        /// smaller than this are rejected. Default 5.
+        #[arg(long, default_value = "5")]
+        min_bins: usize,
     },
 
     /// Step 4 – assign discrete CN states to segments
@@ -314,9 +386,39 @@ fn main() -> Result<()> {
             reference,
             method,
             min_mapq,
+            gc_bias_threshold,
+            blacklist,
+            min_bin_depth_fraction,
+            peaks,
+            t_threshold,
+            min_bins,
+            output_bins,
         } => {
             ensure_positive_bin_size(bin_size)?;
-            let gc_method = GcMethod::from_str(&method)?;
+            // Resolve GC method: explicit --method wins; otherwise auto-select per --assay.
+            let (gc_method, method_source) = match method.as_deref() {
+                Some(s) => (GcMethod::from_str(s)?, "explicit"),
+                None => (gc_correct::auto_method_for_assay(assay.as_deref()), "auto"),
+            };
+            let method = gc_method.name().to_string();
+            if method_source == "auto" {
+                eprintln!(
+                    "      Auto-selected --method {} (assay={})",
+                    method,
+                    assay.as_deref().unwrap_or("unspecified")
+                );
+            }
+            // Resolve CBS params: explicit flags win; otherwise auto-select per --assay.
+            let (auto_t, auto_min) = auto_cbs_for_assay(assay.as_deref());
+            let t_threshold = t_threshold.unwrap_or_else(|| {
+                eprintln!(
+                    "      Auto-selected CBS t={:.1} min_bins={} (assay={})",
+                    auto_t, auto_min,
+                    assay.as_deref().unwrap_or("unspecified")
+                );
+                auto_t
+            });
+            let min_bins = min_bins.unwrap_or(auto_min);
             let input_count = [bam.is_some(), cool.is_some(), hic.is_some()]
                 .into_iter()
                 .filter(|present| *present)
@@ -372,15 +474,53 @@ fn main() -> Result<()> {
             let stage_count_s = stage_start.elapsed().as_secs_f64();
             eprintln!("      {} bins", counts.len());
 
+            // C2: blacklist masking
+            let mut counts = counts;
+            if let Some(ref bl_path) = blacklist {
+                eprintln!("      Warning: --blacklist reduces CN calling accuracy and is not recommended. See docs.");
+                count::apply_blacklist(&mut counts, bl_path)?;
+            }
+            // C3: low-coverage bin filtering
+            count::filter_low_coverage(&mut counts, min_bin_depth_fraction);
+            // A3: peak mask for GC regression (counts are NOT zeroed; mask passed to gc_correct)
+            let peak_mask_vec: Option<Vec<bool>> = if let Some(ref peaks_path) = peaks {
+                Some(count::build_peak_mask(&counts, peaks_path)?)
+            } else {
+                None
+            };
+            let peak_mask: Option<&[bool]> = peak_mask_vec.as_deref();
+
             eprintln!("[2/4] GC correction (method: {})…", gc_method.name());
             let stage_start = Instant::now();
             let fasta_path = fasta.as_deref().unwrap_or("");
-            let corrected = gc_correct::gc_correct(&counts, fasta_path, &gc_method)?;
+            // A2 is WGS-only: per the 2026-05-28 GC-bias survey, per-bin r²
+            // only meaningfully separates WGS (max 0.012) from bias-having
+            // assays (ATAC 0.02–0.04, GPSeq 0.02–0.05, CAGE 0.15). For other
+            // assays the metric can't distinguish "flat but needs correction"
+            // (e.g. ChIP r²~0.001 still benefits from HMM per the 2026-05-21
+            // GC benchmark) — so we don't second-guess A1's choice there.
+            let effective_threshold = match assay.as_deref().map(str::to_ascii_lowercase).as_deref() {
+                Some("wgs") => gc_bias_threshold,
+                _ => 0.0,
+            };
+            let gc_outcome = gc_correct::gc_correct(&counts, fasta_path, &gc_method, effective_threshold, peak_mask)?;
+            if gc_outcome.skipped_due_to_weak_bias {
+                eprintln!(
+                    "      A2: skipped {} (GC–log(count) r²={:.3} < {:.3}); using uncorrected counts",
+                    gc_method.name(),
+                    gc_outcome.gc_bias_r2,
+                    effective_threshold
+                );
+            } else if gc_method != gc_correct::GcMethod::None {
+                eprintln!("      GC–log(count) r²={:.3}", gc_outcome.gc_bias_r2);
+            }
+            let corrected = gc_outcome.bins;
+            let effective_method = gc_outcome.method_used.name().to_string();
             let stage_correct_s = stage_start.elapsed().as_secs_f64();
 
-            eprintln!("[3/4] CBS segmentation…");
+            eprintln!("[3/4] CBS segmentation (t={t_threshold}, min_bins={min_bins})…");
             let stage_start = Instant::now();
-            let segments = segment::segment(&corrected)?;
+            let segments = segment::segment(&corrected, t_threshold, min_bins)?;
             let stage_segment_s = stage_start.elapsed().as_secs_f64();
             eprintln!("      {} segments", segments.len());
 
@@ -389,6 +529,18 @@ fn main() -> Result<()> {
             let calls = call::call_cn(&segments)?;
             let stage_call_s = stage_start.elapsed().as_secs_f64();
             io::write_cn_calls(&profile_path, &calls)?;
+
+            // Task 17: optionally emit the bin-level GC-corrected log2 ratios
+            // (cn_profile.tsv is segment-level only). Written as a sibling of
+            // the profile, named <sample_id>.cn_bins.tsv.
+            if output_bins {
+                let bins_path = profile_path
+                    .parent()
+                    .map(|p| p.join(format!("{sample_id}.cn_bins.tsv")))
+                    .unwrap_or_else(|| PathBuf::from(format!("{sample_id}.cn_bins.tsv")));
+                io::write_corrected(&bins_path, &corrected)?;
+                eprintln!("      Wrote {} per-bin log2 ratios → {}", corrected.len(), bins_path.display());
+            }
 
             if let (Some(manifest_path), Some(summary_path)) = (manifest_path, summary_path) {
                 let cn_hist = cn_state_histogram(&calls);
@@ -402,6 +554,9 @@ fn main() -> Result<()> {
                     bin_size,
                     min_mapq,
                     method: method.clone(),
+                    method_used: effective_method.clone(),
+                    gc_bias_r2: gc_outcome.gc_bias_r2,
+                    gc_skipped_due_to_weak_bias: gc_outcome.skipped_due_to_weak_bias,
                     output_profile: profile_path.display().to_string(),
                     n_bins: counts.len(),
                     n_segments: segments.len(),
@@ -417,6 +572,8 @@ fn main() -> Result<()> {
                     cn_state_3: cn_hist[3],
                     cn_state_4: cn_hist[4],
                     cn_state_5_plus: cn_hist[5],
+                    cbs_t: t_threshold,
+                    cbs_min_bins: min_bins,
                 };
                 io::write_run_manifest_tsv(&manifest_path, &summary)?;
                 io::write_run_summary_json(&summary_path, &summary)?;
@@ -430,11 +587,17 @@ fn main() -> Result<()> {
             bin_size,
             output,
             min_mapq,
+            blacklist,
+            min_bin_depth_fraction,
         } => {
             ensure_positive_bin_size(bin_size)?;
             ensure_file_exists(&bam, "--bam")?;
-            let counts = count::count_reads(&bam, bin_size, min_mapq)?;
+            let mut counts = count::count_reads(&bam, bin_size, min_mapq)?;
             eprintln!("{} bins", counts.len());
+            if let Some(ref bl_path) = blacklist {
+                count::apply_blacklist(&mut counts, bl_path)?;
+            }
+            count::filter_low_coverage(&mut counts, min_bin_depth_fraction);
             io::write_bin_counts(&output, &counts)?;
             eprintln!("→ {output}");
         }
@@ -444,6 +607,7 @@ fn main() -> Result<()> {
             fasta,
             output,
             method,
+            gc_bias_threshold,
         } => {
             ensure_file_exists(&counts, "--counts")?;
             let gc_method = GcMethod::from_str(&method)?;
@@ -455,14 +619,20 @@ fn main() -> Result<()> {
             }
             let bins = io::read_bin_counts(&counts)?;
             let fasta_path = fasta.as_deref().unwrap_or("");
-            let corrected = gc_correct::gc_correct(&bins, fasta_path, &gc_method)?;
-            io::write_corrected(&output, &corrected)?;
+            let outcome = gc_correct::gc_correct(&bins, fasta_path, &gc_method, gc_bias_threshold, None)?;
+            if outcome.skipped_due_to_weak_bias {
+                eprintln!(
+                    "A2: skipped {} (r²={:.3} < {:.3}); writing uncorrected counts",
+                    gc_method.name(), outcome.gc_bias_r2, gc_bias_threshold
+                );
+            }
+            io::write_corrected(&output, &outcome.bins)?;
             eprintln!("→ {output}");
         }
 
-        Commands::Segment { corrected, output } => {
+        Commands::Segment { corrected, output, t_threshold, min_bins } => {
             let bins = io::read_corrected(&corrected)?;
-            let segments = segment::segment(&bins)?;
+            let segments = segment::segment(&bins, t_threshold, min_bins)?;
             eprintln!("{} segments", segments.len());
             io::write_segments(&output, &segments)?;
             eprintln!("→ {output}");

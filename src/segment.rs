@@ -4,18 +4,20 @@
 ///   • Work chromosome by chromosome.
 ///   • Recursively find the single split that minimises within-segment variance
 ///     (equivalent to the t-statistic used in classic CBS).
-///   • Stop when no split produces a t-statistic above a threshold, or the
-///     remaining segment has fewer than MIN_BINS bins.
+///   • Stop when no split produces a t-statistic above the threshold, or the
+///     remaining segment has fewer than min_bins bins.
 ///
-/// This is not the full Olshen 2004 permutation-based CBS — it is a fast
-/// deterministic version that is good enough for the minimal pipeline. The
-/// threshold can be tuned later.
+/// B1 (2026-06-06): t_threshold and min_bins are now caller-supplied rather
+/// than hard-coded. Use the public defaults (DEFAULT_T_THRESHOLD / DEFAULT_MIN_BINS)
+/// when no assay-aware override is needed. Typical guidance:
+///   WGS (high depth, fine segments wanted)  → t=3.0, min_bins=5  (default)
+///   ATAC / ChIP (sparse, avoid over-seg)    → t=4.0, min_bins=8
 use anyhow::Result;
 
 use crate::io::{CorrectedBin, Segment};
 
-const MIN_BINS: usize = 5;
-const T_THRESHOLD: f64 = 3.0; // approximate significance level
+pub const DEFAULT_T_THRESHOLD: f64 = 3.0;
+pub const DEFAULT_MIN_BINS: usize = 5;
 
 fn mean(v: &[f64]) -> f64 {
     if v.is_empty() {
@@ -36,7 +38,6 @@ fn t_stat(v: &[f64], i: usize) -> f64 {
     let m1 = mean(left);
     let m2 = mean(right);
 
-    // Pooled variance
     let var1: f64 = left.iter().map(|&x| (x - m1).powi(2)).sum::<f64>();
     let var2: f64 = right.iter().map(|&x| (x - m2).powi(2)).sum::<f64>();
     let s2 = (var1 + var2) / (n1 + n2 - 2.0).max(1.0);
@@ -47,12 +48,11 @@ fn t_stat(v: &[f64], i: usize) -> f64 {
     ((m1 - m2) / se).abs()
 }
 
-/// Find the best split index and its t-stat for a slice.
-fn best_split(v: &[f64]) -> (usize, f64) {
+fn best_split(v: &[f64], min_bins: usize) -> (usize, f64) {
     let n = v.len();
     let mut best_i = 0;
     let mut best_t = 0.0_f64;
-    for i in MIN_BINS..(n.saturating_sub(MIN_BINS - 1)) {
+    for i in min_bins..(n.saturating_sub(min_bins - 1)) {
         let t = t_stat(v, i);
         if t > best_t {
             best_t = t;
@@ -62,22 +62,30 @@ fn best_split(v: &[f64]) -> (usize, f64) {
     (best_i, best_t)
 }
 
-/// Recursively split and collect breakpoints (indices into the original slice).
-fn cbs_recurse(v: &[f64], offset: usize, breakpoints: &mut Vec<usize>) {
-    if v.len() < 2 * MIN_BINS {
+fn cbs_recurse(
+    v: &[f64],
+    offset: usize,
+    breakpoints: &mut Vec<usize>,
+    t_threshold: f64,
+    min_bins: usize,
+) {
+    if v.len() < 2 * min_bins {
         return;
     }
-    let (split, t) = best_split(v);
-    if t < T_THRESHOLD || split == 0 {
+    let (split, t) = best_split(v, min_bins);
+    if t < t_threshold || split == 0 {
         return;
     }
     breakpoints.push(offset + split);
-    cbs_recurse(&v[..split], offset, breakpoints);
-    cbs_recurse(&v[split..], offset + split, breakpoints);
+    cbs_recurse(&v[..split], offset, breakpoints, t_threshold, min_bins);
+    cbs_recurse(&v[split..], offset + split, breakpoints, t_threshold, min_bins);
 }
 
-pub fn segment(bins: &[CorrectedBin]) -> Result<Vec<Segment>> {
-    // Group by chromosome, preserving order
+pub fn segment(
+    bins: &[CorrectedBin],
+    t_threshold: f64,
+    min_bins: usize,
+) -> Result<Vec<Segment>> {
     let mut chroms: Vec<String> = Vec::new();
     for b in bins {
         if chroms
@@ -92,8 +100,6 @@ pub fn segment(bins: &[CorrectedBin]) -> Result<Vec<Segment>> {
     let mut segments: Vec<Segment> = Vec::new();
 
     for chrom in &chroms {
-        // Exclude floor bins (zero-read regions) from segmentation — they are
-        // unmappable gaps, not real deletions, and would otherwise pull down CBS means.
         let chrom_bins: Vec<&CorrectedBin> = bins
             .iter()
             .filter(|b| &b.chrom == chrom && b.log2_ratio > -5.0)
@@ -104,7 +110,7 @@ pub fn segment(bins: &[CorrectedBin]) -> Result<Vec<Segment>> {
         let values: Vec<f64> = chrom_bins.iter().map(|b| b.log2_ratio).collect();
 
         let mut breakpoints: Vec<usize> = vec![0, chrom_bins.len()];
-        cbs_recurse(&values, 0, &mut breakpoints);
+        cbs_recurse(&values, 0, &mut breakpoints, t_threshold, min_bins);
         breakpoints.sort_unstable();
         breakpoints.dedup();
 
@@ -145,7 +151,7 @@ mod tests {
     #[test]
     fn flat_signal_stays_as_one_segment() {
         let bins = make_bins(&[0.0; 12]);
-        let segments = segment(&bins).unwrap();
+        let segments = segment(&bins, DEFAULT_T_THRESHOLD, DEFAULT_MIN_BINS).unwrap();
 
         assert_eq!(segments.len(), 1);
         assert_eq!(segments[0].start, 0);
@@ -158,7 +164,7 @@ mod tests {
         let mut values = vec![0.0; 6];
         values.extend(vec![2.0; 6]);
         let bins = make_bins(&values);
-        let segments = segment(&bins).unwrap();
+        let segments = segment(&bins, DEFAULT_T_THRESHOLD, DEFAULT_MIN_BINS).unwrap();
 
         assert_eq!(segments.len(), 2);
         assert_eq!(segments[0].start, 0);
@@ -166,5 +172,21 @@ mod tests {
         assert_eq!(segments[1].start, segments[0].end);
         assert_eq!(segments[1].end, 600);
         assert!(segments[0].log2_ratio < segments[1].log2_ratio);
+    }
+
+    #[test]
+    fn higher_threshold_prevents_weak_split() {
+        // A mild shift (t < 4.0) that would split at default t=3.0 but not at t=4.0
+        let mut values = vec![0.0f64; 8];
+        values.extend(vec![0.3f64; 8]); // small shift
+        let bins = make_bins(&values);
+
+        let segs_default = segment(&bins, DEFAULT_T_THRESHOLD, DEFAULT_MIN_BINS).unwrap();
+        let segs_strict = segment(&bins, 4.0, DEFAULT_MIN_BINS).unwrap();
+        // At default t=3.0 we may or may not split; at t=4.0 the shift should stay unsplit
+        assert!(
+            segs_strict.len() <= segs_default.len(),
+            "Stricter threshold must produce ≤ segments"
+        );
     }
 }

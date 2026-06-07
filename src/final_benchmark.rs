@@ -157,7 +157,7 @@ pub fn run_final_benchmark(
         let t_start = Instant::now();
 
         let corrected = gc_correct_with_seqs_params(&counts, &seqs, &params)?;
-        let segments = segment::segment(&corrected)?;
+        let segments = segment::segment(&corrected, segment::DEFAULT_T_THRESHOLD, segment::DEFAULT_MIN_BINS)?;
         let calls = call::call_cn(&segments)?;
         let elapsed = t_start.elapsed().as_secs_f64();
         let metrics = compute_metrics_pub(&calls, &truth_map, bin_size);

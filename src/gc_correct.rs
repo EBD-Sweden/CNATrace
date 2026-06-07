@@ -58,6 +58,30 @@ impl GcMethod {
     }
 }
 
+/// Auto-select a GC-correction method when the user passes `--assay` without
+/// `--method`. Sources: GC benchmark 2026-05-21 + cross-assay benchmark 2026-05-29
+/// (18 samples, 6 methods, `gc_benchmark/final_*/benchmark_summary.tsv`).
+///
+/// Defaults (v0.6.2, 2026-06-06):
+///   ChIP                         → hmm   (best r in GC benchmark)
+///   CUTTAG                       → modal (modal outperformed loess on sparse-coverage data)
+///   RADICL                       → loess (behaves like WGS in GC structure; modal hurt RMSE +0.032)
+///   CUTRUN, RNAseq               → none  (GC correction hurts these assays; correction adds noise)
+///   WGS, ATAC, HiC, CAGE, GPSeq → loess (standard; biggest lift on ATAC)
+///   unknown / None               → loess (safe default)
+///
+/// Case-insensitive prefix matching for ChIP variants.
+pub fn auto_method_for_assay(assay: Option<&str>) -> GcMethod {
+    match assay.map(str::to_ascii_lowercase).as_deref() {
+        Some("chip") | Some("chipseq") | Some("chip-seq") => GcMethod::Hmm,
+        Some("cuttag") | Some("cut&tag") => GcMethod::Modal,
+        Some("radicl") => GcMethod::Loess,
+        Some("cutrun") | Some("cut&run") => GcMethod::None,
+        Some("rnaseq") | Some("rna-seq") | Some("rna") => GcMethod::None,
+        _ => GcMethod::Loess,
+    }
+}
+
 /// Main entry point — dispatches to the chosen correction method.
 /// Load a FASTA file into memory. Returns chrom → uppercase bases.
 /// Call once and reuse across methods to avoid loading the genome N times.
@@ -65,13 +89,58 @@ pub fn load_fasta(path: &str) -> Result<HashMap<String, Vec<u8>>> {
     read_fasta(path)
 }
 
+/// Compute Pearson r² between GC content and log(count+1) over the given bins.
+/// Used by A2 (skip-GC-if-bias-weak): if r² is below the threshold, GC correction
+/// would add noise rather than remove it, so skip and return the uncorrected path.
+pub fn gc_bias_r_squared(bins: &[BinCount], gc_per_bin: &[f64]) -> f64 {
+    let n = bins.len();
+    if n < 2 || gc_per_bin.len() != n {
+        return 0.0;
+    }
+    let log_counts: Vec<f64> = bins.iter().map(|b| ((b.count + 1) as f64).ln()).collect();
+    let mean_x: f64 = gc_per_bin.iter().sum::<f64>() / n as f64;
+    let mean_y: f64 = log_counts.iter().sum::<f64>() / n as f64;
+    let mut sxx = 0.0;
+    let mut syy = 0.0;
+    let mut sxy = 0.0;
+    for i in 0..n {
+        let dx = gc_per_bin[i] - mean_x;
+        let dy = log_counts[i] - mean_y;
+        sxx += dx * dx;
+        syy += dy * dy;
+        sxy += dx * dy;
+    }
+    if sxx == 0.0 || syy == 0.0 {
+        return 0.0;
+    }
+    let r = sxy / (sxx.sqrt() * syy.sqrt());
+    r * r
+}
+
+/// Outcome of a GC correction call — exposes whether the A2 skip-weak-GC
+/// check fired and what the measured r² was. The corrected bins are returned
+/// in `bins`; consumers that don't care about the metadata can ignore it.
+#[derive(Debug, Clone)]
+pub struct GcCorrectOutcome {
+    pub bins: Vec<CorrectedBin>,
+    pub method_used: GcMethod,
+    pub gc_bias_r2: f64,
+    pub skipped_due_to_weak_bias: bool,
+}
+
 /// Run one GC-correction method given pre-loaded FASTA sequences.
 /// Prefer this in loops (e.g. benchmark) to avoid re-reading the genome.
+///
+/// `bias_threshold` triggers A2: if `>0.0` and the measured GC–log(count) r²
+/// is below it (and `method != None`), the correction is skipped and the
+/// uncorrected (None) path is used instead.
 pub fn gc_correct_with_seqs(
     bins: &[BinCount],
     seqs: &HashMap<String, Vec<u8>>,
     method: &GcMethod,
-) -> Result<Vec<CorrectedBin>> {
+    bias_threshold: f64,
+    peak_mask: Option<&[bool]>,
+) -> Result<GcCorrectOutcome> {
     let gc_per_bin: Vec<f64> = bins
         .iter()
         .map(|b| {
@@ -81,31 +150,49 @@ pub fn gc_correct_with_seqs(
         })
         .collect();
 
-    let corrected = match method {
+    let r2 = gc_bias_r_squared(bins, &gc_per_bin);
+    let skip = bias_threshold > 0.0 && *method != GcMethod::None && r2 < bias_threshold;
+    let effective_method = if skip { GcMethod::None } else { method.clone() };
+    let mask = peak_mask.unwrap_or(&[]);
+
+    let corrected = match effective_method {
         GcMethod::None => bins.iter().map(|b| b.count as f64).collect(),
-        GcMethod::Loess => correct_loess(bins, &gc_per_bin),
+        GcMethod::Loess => correct_loess(bins, &gc_per_bin, mask),
         GcMethod::Quantile => correct_quantile(bins, &gc_per_bin),
-        GcMethod::Modal => correct_modal(bins, &gc_per_bin),
+        GcMethod::Modal => correct_modal(bins, &gc_per_bin, mask),
         GcMethod::Markov => correct_markov(bins, seqs),
         GcMethod::Hmm => correct_hmm(bins),
     };
 
-    to_log2_ratios(bins, &corrected)
+    Ok(GcCorrectOutcome {
+        bins: to_log2_ratios(bins, &corrected)?,
+        method_used: effective_method,
+        gc_bias_r2: r2,
+        skipped_due_to_weak_bias: skip,
+    })
 }
 
 /// Convenience wrapper: load FASTA then correct. Use for single-method calls.
-/// When method is `None`, fasta_path is ignored.
+/// When method is `None`, fasta_path is ignored. See `gc_correct_with_seqs`
+/// for `bias_threshold` semantics.
 pub fn gc_correct(
     bins: &[BinCount],
     fasta_path: &str,
     method: &GcMethod,
-) -> Result<Vec<CorrectedBin>> {
+    bias_threshold: f64,
+    peak_mask: Option<&[bool]>,
+) -> Result<GcCorrectOutcome> {
     if *method == GcMethod::None {
         let corrected: Vec<f64> = bins.iter().map(|b| b.count as f64).collect();
-        return to_log2_ratios(bins, &corrected);
+        return Ok(GcCorrectOutcome {
+            bins: to_log2_ratios(bins, &corrected)?,
+            method_used: GcMethod::None,
+            gc_bias_r2: 0.0,
+            skipped_due_to_weak_bias: false,
+        });
     }
     let seqs = read_fasta(fasta_path)?;
-    gc_correct_with_seqs(bins, &seqs, method)
+    gc_correct_with_seqs(bins, &seqs, method, bias_threshold, peak_mask)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -511,13 +598,15 @@ fn loess_predict(xs: &[f64], ys: &[f64], queries: &[f64], span: f64) -> Vec<f64>
         .collect()
 }
 
-fn correct_loess(bins: &[BinCount], gc: &[f64]) -> Vec<f64> {
+fn correct_loess(bins: &[BinCount], gc: &[f64], peak_mask: &[bool]) -> Vec<f64> {
     // Fit in log2 space so extreme amplifications don't skew the GC curve.
+    // A3: exclude peak-overlapping bins from the fit; apply model to all bins.
     let (xs, ys): (Vec<f64>, Vec<f64>) = bins
         .iter()
         .zip(gc)
-        .filter(|(b, _)| b.count > 0)
-        .map(|(b, &g)| (g, (b.count as f64).log2()))
+        .enumerate()
+        .filter(|(i, (b, _))| b.count > 0 && !peak_mask.get(*i).copied().unwrap_or(false))
+        .map(|(_, (b, &g))| (g, (b.count as f64).log2()))
         .unzip();
 
     if xs.is_empty() {
@@ -608,12 +697,13 @@ fn kernel_mode(values: &[f64]) -> f64 {
         .unwrap_or(mean)
 }
 
-fn correct_modal(bins: &[BinCount], gc: &[f64]) -> Vec<f64> {
+fn correct_modal(bins: &[BinCount], gc: &[f64], peak_mask: &[bool]) -> Vec<f64> {
     const N_BANDS: usize = 40;
 
+    // A3: build GC-band histograms from non-peak bins only; apply to all bins.
     let mut bands: Vec<Vec<f64>> = vec![vec![]; N_BANDS];
-    for (b, &g) in bins.iter().zip(gc) {
-        if b.count > 0 {
+    for (i, (b, &g)) in bins.iter().zip(gc).enumerate() {
+        if b.count > 0 && !peak_mask.get(i).copied().unwrap_or(false) {
             bands[((g * N_BANDS as f64) as usize).min(N_BANDS - 1)].push(b.count as f64);
         }
     }
@@ -712,7 +802,11 @@ fn markov_expected(
     if valid == 0 {
         1.0
     } else {
-        log_p.exp().powf(1.0 / valid as f64) * (end - start) as f64
+        // (exp(log_p))^(1/n) * L  is mathematically equivalent to
+        // exp(log_p / n) * L, but the first form underflows to 0.0 for any
+        // realistic bin size (log_p ~ -n*ln(4) for n=100k → exp underflows).
+        // Keeping the division inside the exponent avoids the underflow.
+        (log_p / valid as f64).exp() * (end - start) as f64
     }
 }
 
@@ -947,6 +1041,67 @@ mod tests {
         let seq = b"ANGCNN";
         let gc = gc_content(seq, 0, seq.len());
         assert!((gc - 0.6666666667).abs() < 1e-6);
+    }
+
+    // ─── A1: assay-aware auto-method selection ───
+    #[test]
+    fn auto_method_chip_picks_hmm() {
+        assert_eq!(auto_method_for_assay(Some("ChIP")), GcMethod::Hmm);
+        assert_eq!(auto_method_for_assay(Some("chip")), GcMethod::Hmm);
+        assert_eq!(auto_method_for_assay(Some("CHIP-seq")), GcMethod::Hmm);
+    }
+
+    #[test]
+    fn auto_method_loess_assays() {
+        for assay in ["WGS", "ATAC", "HiC", "CAGE", "GPSeq"] {
+            assert_eq!(
+                auto_method_for_assay(Some(assay)),
+                GcMethod::Loess,
+                "{} should default to loess",
+                assay
+            );
+        }
+    }
+
+    #[test]
+    fn auto_method_modal_assays() {
+        for assay in ["CUTTAG"] {
+            assert_eq!(
+                auto_method_for_assay(Some(assay)),
+                GcMethod::Modal,
+                "{} should default to modal",
+                assay
+            );
+        }
+    }
+
+    #[test]
+    fn radicl_defaults_to_loess() {
+        // v0.6.2: RADICL reverted to loess — modal hurt RMSE +0.032 in benchmark
+        assert_eq!(auto_method_for_assay(Some("radicl")), GcMethod::Loess);
+        assert_eq!(auto_method_for_assay(Some("RADICL")), GcMethod::Loess);
+    }
+
+    #[test]
+    fn auto_method_none_assays() {
+        for assay in ["CUTRUN", "RNAseq"] {
+            assert_eq!(
+                auto_method_for_assay(Some(assay)),
+                GcMethod::None,
+                "{} should default to none",
+                assay
+            );
+        }
+    }
+
+    #[test]
+    fn auto_method_no_assay_defaults_to_loess() {
+        assert_eq!(auto_method_for_assay(None), GcMethod::Loess);
+    }
+
+    #[test]
+    fn auto_method_unknown_assay_defaults_to_loess() {
+        assert_eq!(auto_method_for_assay(Some("MysteryAssay")), GcMethod::Loess);
     }
 
     #[test]

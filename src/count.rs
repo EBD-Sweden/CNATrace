@@ -11,9 +11,15 @@
 ///     (sambamba -F "mapping_quality>=40"), keeping only confidently
 ///     unique-mapped reads.
 ///   • Works with any sorted BAM — no index required.
-use anyhow::Result;
+///
+/// Post-count filters (call in order after count_reads):
+///   C2  apply_blacklist  — zero out ENCODE-blacklisted bins
+///   C3  filter_low_coverage — zero out bins below a depth fraction of the median
+use anyhow::{Context, Result};
 use rust_htslib::bam::{self, Read};
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 
 use crate::io::BinCount;
 
@@ -74,4 +80,126 @@ pub fn count_reads(bam_path: &str, bin_size: u64, min_mapq: u8) -> Result<Vec<Bi
     }
 
     Ok(bin_meta)
+}
+
+/// C2: zero out bins that overlap an ENCODE-style blacklist BED file.
+/// Any bin with ANY overlap with a blacklisted region has its count set to 0.
+/// Must be called after count_reads(), before GC correction.
+pub fn apply_blacklist(bins: &mut Vec<BinCount>, blacklist_path: &str) -> Result<()> {
+    let file = File::open(blacklist_path)
+        .with_context(|| format!("Cannot open blacklist BED: {}", blacklist_path))?;
+    let reader = BufReader::new(file);
+
+    // Build per-chrom sorted interval list
+    let mut intervals: HashMap<String, Vec<(u64, u64)>> = HashMap::new();
+    for line in reader.lines() {
+        let line = line?;
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let cols: Vec<&str> = line.splitn(4, '\t').collect();
+        if cols.len() < 3 {
+            continue;
+        }
+        let chrom = cols[0].to_string();
+        let start: u64 = cols[1].parse().with_context(|| format!("Bad BED start: {line}"))?;
+        let end: u64 = cols[2].parse().with_context(|| format!("Bad BED end: {line}"))?;
+        intervals.entry(chrom).or_default().push((start, end));
+    }
+    for v in intervals.values_mut() {
+        v.sort_unstable();
+    }
+
+    let mut n_masked = 0usize;
+    for bin in bins.iter_mut() {
+        if let Some(ivs) = intervals.get(&bin.chrom) {
+            // All intervals with start < bin.end are candidates for overlap;
+            // among those, overlap exists if any has end > bin.start.
+            let upper = ivs.partition_point(|(rs, _)| *rs < bin.end);
+            if ivs[..upper].iter().any(|(_, re)| *re > bin.start) {
+                bin.count = 0;
+                n_masked += 1;
+            }
+        }
+    }
+    eprintln!("      C2 blacklist: {} / {} bins masked", n_masked, bins.len());
+    Ok(())
+}
+
+/// A3: build a boolean peak mask from a BED file. Returns a Vec<bool> aligned
+/// to `bins` where `true` = bin overlaps at least one peak interval.
+/// Unlike C2 (which zeros counts), A3 keeps bin counts intact — the mask is
+/// passed to GC correction to exclude peak bins from the regression fit while
+/// still applying the learned model to them.
+pub fn build_peak_mask(bins: &[BinCount], peaks_path: &str) -> Result<Vec<bool>> {
+    let file = File::open(peaks_path)
+        .with_context(|| format!("Cannot open peaks BED: {}", peaks_path))?;
+    let reader = BufReader::new(file);
+
+    let mut intervals: HashMap<String, Vec<(u64, u64)>> = HashMap::new();
+    for line in reader.lines() {
+        let line = line?;
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let cols: Vec<&str> = line.splitn(4, '\t').collect();
+        if cols.len() < 3 {
+            continue;
+        }
+        let chrom = cols[0].to_string();
+        let start: u64 = cols[1].parse().with_context(|| format!("Bad BED start: {line}"))?;
+        let end: u64 = cols[2].parse().with_context(|| format!("Bad BED end: {line}"))?;
+        intervals.entry(chrom).or_default().push((start, end));
+    }
+    for v in intervals.values_mut() {
+        v.sort_unstable();
+    }
+
+    let mut mask = vec![false; bins.len()];
+    let mut n_peak = 0usize;
+    for (i, bin) in bins.iter().enumerate() {
+        if let Some(ivs) = intervals.get(&bin.chrom) {
+            let upper = ivs.partition_point(|(rs, _)| *rs < bin.end);
+            if ivs[..upper].iter().any(|(_, re)| *re > bin.start) {
+                mask[i] = true;
+                n_peak += 1;
+            }
+        }
+    }
+    eprintln!("      A3 peaks: {} / {} bins overlap peaks (excluded from GC fit)", n_peak, bins.len());
+    Ok(mask)
+}
+
+/// C3: zero out bins whose read depth is below `min_fraction` of the genome-wide
+/// median depth (computed over all non-zero bins). This removes centromeric,
+/// satellite-repeat, and other low-mappability bins that distort GC correction.
+/// Must be called after count_reads() and after C2 apply_blacklist().
+/// `min_fraction = 0.2` is the recommended default (removes ~6.5% of mm10 bins
+/// at WGS depth, validated empirically on OLINEU P0 2026-05-30).
+/// Pass `min_fraction = 0.0` to disable.
+pub fn filter_low_coverage(bins: &mut Vec<BinCount>, min_fraction: f64) {
+    if min_fraction <= 0.0 {
+        return;
+    }
+    let mut counts: Vec<u64> = bins.iter().map(|b| b.count).filter(|&c| c > 0).collect();
+    if counts.is_empty() {
+        return;
+    }
+    counts.sort_unstable();
+    let median = counts[counts.len() / 2] as f64;
+    let threshold = (min_fraction * median).floor() as u64;
+
+    let mut n_filtered = 0usize;
+    for bin in bins.iter_mut() {
+        if bin.count < threshold {
+            bin.count = 0;
+            n_filtered += 1;
+        }
+    }
+    eprintln!(
+        "      C3 low-cov filter: median={:.0} reads, threshold={} ({:.0}% of median), {} / {} bins zeroed",
+        median, threshold, min_fraction * 100.0, n_filtered, bins.len()
+    );
 }

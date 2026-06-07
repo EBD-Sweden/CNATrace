@@ -55,6 +55,16 @@ pub struct RunSummary {
     #[serde(default)]
     pub min_mapq: u8,
     pub method: String,
+    /// A1+A2: method actually applied. If A2's skip-weak-bias check fires,
+    /// this is "none" while `method` retains the requested/auto-selected value.
+    #[serde(default)]
+    pub method_used: String,
+    /// A2: measured GC–log(count) r² before correction. 0.0 when method=none.
+    #[serde(default)]
+    pub gc_bias_r2: f64,
+    /// A2: true if correction was skipped because r² fell below threshold.
+    #[serde(default)]
+    pub gc_skipped_due_to_weak_bias: bool,
     pub output_profile: String,
     pub n_bins: usize,
     pub n_segments: usize,
@@ -81,6 +91,12 @@ pub struct RunSummary {
     pub cn_state_4: usize,
     #[serde(default)]
     pub cn_state_5_plus: usize,
+    /// B1: CBS t-statistic threshold used (auto-selected per assay if not specified).
+    #[serde(default)]
+    pub cbs_t: f64,
+    /// B1: CBS minimum bins per segment (auto-selected per assay if not specified).
+    #[serde(default)]
+    pub cbs_min_bins: usize,
 }
 
 // ── writers ───────────────────────────────────────────────────────────────

@@ -158,7 +158,7 @@ pub fn run_hmm_search(
                 continue;
             }
         };
-        let segments = segment::segment(&corrected)?;
+        let segments = segment::segment(&corrected, segment::DEFAULT_T_THRESHOLD, segment::DEFAULT_MIN_BINS)?;
         let calls = call::call_cn(&segments)?;
         let elapsed = t_start.elapsed().as_secs_f64();
         let metrics = compute_metrics_pub(&calls, &truth_map, bin_size);
@@ -265,7 +265,7 @@ pub fn run_grid_search(
                     continue;
                 }
             };
-            let segments = segment::segment(&corrected)?;
+            let segments = segment::segment(&corrected, segment::DEFAULT_T_THRESHOLD, segment::DEFAULT_MIN_BINS)?;
             let calls = call::call_cn(&segments)?;
             let elapsed = t_start.elapsed().as_secs_f64();
             let metrics = compute_metrics_pub(&calls, &truth_map, bin_size);

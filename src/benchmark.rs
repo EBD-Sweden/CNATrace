@@ -25,6 +25,7 @@ use crate::io::{self, CnCall};
 use crate::segment;
 
 const METHODS: &[GcMethod] = &[
+    GcMethod::None,
     GcMethod::Loess,
     GcMethod::Quantile,
     GcMethod::Modal,
@@ -75,8 +76,10 @@ pub fn run_benchmark(
         eprintln!("[bench] Running method: {name}");
         let t_start = Instant::now();
 
-        let corrected = gc_correct_with_seqs(&counts, &seqs, method)?;
-        let segments = segment::segment(&corrected)?;
+        // Benchmark always runs the requested method (no A2 skip) — that's the point.
+        let outcome = gc_correct_with_seqs(&counts, &seqs, method, 0.0, None)?;
+        let corrected = outcome.bins;
+        let segments = segment::segment(&corrected, segment::DEFAULT_T_THRESHOLD, segment::DEFAULT_MIN_BINS)?;
         let calls = call::call_cn(&segments)?;
         let elapsed = t_start.elapsed().as_secs_f64();
 
