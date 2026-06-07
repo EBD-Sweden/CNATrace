@@ -181,9 +181,19 @@ a{{color:#0d6efd}}
 .sc-value.red{{color:#dc3545}}.sc-value.blue{{color:#0d6efd}}.sc-value.gold{{color:#fd7e14}}
 /* ── plot card ── */
 .card{{background:#fff;border:1px solid #dee2e6;border-radius:6px;padding:16px;margin-bottom:20px}}
-.card-title{{font-size:13px;font-weight:600;color:#495057;margin-bottom:12px}}
 #genome-view{{width:100%;height:360px;position:relative}}
 #scatter-canvas{{width:100%;height:100%;display:block}}
+/* ── plot controls / toggles ── */
+.plot-toolbar{{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px}}
+.card-title{{font-size:13px;font-weight:600;color:#495057}}
+.toggles{{display:flex;gap:8px;flex-wrap:wrap}}
+.tog{{display:inline-flex;align-items:center;gap:6px;cursor:pointer;padding:4px 12px 4px 8px;border-radius:20px;border:1.5px solid #dee2e6;font-size:12px;font-weight:500;color:#495057;background:#fff;user-select:none;transition:all .15s}}
+.tog input{{display:none}}
+.tog-swatch{{width:10px;height:10px;border-radius:50%;flex-shrink:0}}
+.tog.active{{border-color:transparent;color:#fff}}
+.tog.active.bins{{background:#6c757d;border-color:#6c757d}}
+.tog.active.segs{{background:#ef4444;border-color:#ef4444}}
+.tog:not(.active){{opacity:.55}}
 /* ── legend ── */
 .legend{{display:flex;gap:20px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:#495057}}
 .li{{display:flex;align-items:center;gap:6px}}
@@ -219,12 +229,20 @@ a{{color:#0d6efd}}
   </div>
 
   <div class="card">
-    <div class="card-title">Genome-wide CN profile</div>
-    <div id="genome-view"><canvas id="scatter-canvas"></canvas></div>
-    <div class="legend">
-      <div class="li"><div class="li-dot"></div>{"Bin log₂ ratio" if n_bins else "Segment midpoint"}</div>
-      <div class="li"><div class="li-line"></div>CBS segment</div>
+    <div class="plot-toolbar">
+      <div class="card-title">Genome-wide CN profile</div>
+      <div class="toggles">
+        {"" if not n_bins else '''<label class="tog active bins" id="tog-bins" onclick="toggleLayer('bins',this)">
+          <input type="checkbox" checked>
+          <span class="tog-swatch" style="background:#fff;opacity:.8"></span>Bins
+        </label>'''}
+        <label class="tog active segs" id="tog-segs" onclick="toggleLayer('segs',this)">
+          <input type="checkbox" checked>
+          <span class="tog-swatch" style="background:#fff;opacity:.8"></span>Segments
+        </label>
+      </div>
     </div>
+    <div id="genome-view"><canvas id="scatter-canvas"></canvas></div>
   </div>
 
   {"" if not meta_rows else f'''<div class="card">
@@ -240,10 +258,14 @@ const BINS       = {bins_json};
 const CHROM_ORDER = {co_json};
 const CHROM_SIZES = {cs_json};
 
-function fmt(bp) {{
-  if (bp >= 1e6) return (bp/1e6).toFixed(2)+' Mb';
-  if (bp >= 1e3) return (bp/1e3).toFixed(1)+' kb';
-  return bp+' bp';
+let showBins = true;
+let showSegs = true;
+
+function toggleLayer(layer, el) {{
+  if (layer === 'bins') showBins = !showBins;
+  else                  showSegs = !showSegs;
+  el.classList.toggle('active', layer === 'bins' ? showBins : showSegs);
+  render();
 }}
 
 function render() {{
@@ -330,28 +352,32 @@ function render() {{
   ctx.beginPath(); ctx.moveTo(xPos(genomeLen),mt); ctx.lineTo(xPos(genomeLen),mt+ph); ctx.stroke();
 
   /* layer 1: bin scatter — light grey */
-  const dotR = BINS && BINS.length ? 1.1 : 1.5;
-  ctx.fillStyle = BINS && BINS.length ? 'rgba(130,130,130,0.20)' : 'rgba(150,150,150,0.35)';
-  for (const b of dotSrc) {{
-    const c = b.chrom.startsWith('chr') ? b.chrom : 'chr'+b.chrom;
-    if (!chromOffsets.hasOwnProperty(c)) continue;
-    const mid = chromOffsets[c] + (b.start+b.end)/2;
-    const y = yPos(b.log2_ratio);
-    if (y < mt || y > mt+ph) continue;
-    ctx.beginPath(); ctx.arc(xPos(mid), y, dotR, 0, Math.PI*2); ctx.fill();
+  if (showBins) {{
+    const dotR = BINS && BINS.length ? 1.1 : 1.5;
+    ctx.fillStyle = BINS && BINS.length ? 'rgba(130,130,130,0.20)' : 'rgba(150,150,150,0.35)';
+    for (const b of dotSrc) {{
+      const c = b.chrom.startsWith('chr') ? b.chrom : 'chr'+b.chrom;
+      if (!chromOffsets.hasOwnProperty(c)) continue;
+      const mid = chromOffsets[c] + (b.start+b.end)/2;
+      const y = yPos(b.log2_ratio);
+      if (y < mt || y > mt+ph) continue;
+      ctx.beginPath(); ctx.arc(xPos(mid), y, dotR, 0, Math.PI*2); ctx.fill();
+    }}
   }}
 
   /* layer 2: segment lines — red */
-  ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 2.5; ctx.lineCap = 'butt';
-  for (const c of chroms) {{
-    const offset = chromOffsets[c];
-    for (const s of (byChrom[c]||[])) {{
-      const y = yPos(s.log2_ratio);
-      if (y < mt || y > mt+ph) continue;
-      ctx.beginPath();
-      ctx.moveTo(xPos(offset+s.start), y);
-      ctx.lineTo(xPos(offset+s.end),   y);
-      ctx.stroke();
+  if (showSegs) {{
+    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 2.5; ctx.lineCap = 'butt';
+    for (const c of chroms) {{
+      const offset = chromOffsets[c];
+      for (const s of (byChrom[c]||[])) {{
+        const y = yPos(s.log2_ratio);
+        if (y < mt || y > mt+ph) continue;
+        ctx.beginPath();
+        ctx.moveTo(xPos(offset+s.start), y);
+        ctx.lineTo(xPos(offset+s.end),   y);
+        ctx.stroke();
+      }}
     }}
   }}
 }}
