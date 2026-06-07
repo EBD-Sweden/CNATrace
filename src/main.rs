@@ -419,6 +419,29 @@ fn main() -> Result<()> {
                 auto_t
             });
             let min_bins = min_bins.unwrap_or(auto_min);
+
+            // Task 19/20/21: assay-specific warnings
+            match assay.as_deref().map(str::to_ascii_uppercase).as_deref() {
+                Some("CUTRUN") | Some("CUTTAG") => eprintln!(
+                    "      Warning: CUT&RUN/CUT&Tag have very high signal-to-noise (~100× enrichment), \
+leaving insufficient background genomic coverage for reliable CN estimation. \
+Results are qualitative only. Use --peaks to mask enrichment regions if available. \
+ChIP-seq (lower S/N) gives better CN accuracy."
+                ),
+                Some("RNA") | Some("CAGE") => eprintln!(
+                    "      Warning: RNA-seq and CAGE coverage reflects transcription levels, not genomic \
+DNA content — CN estimates will be confounded by gene expression. \
+Recommend using WGS, ATAC, ChIP, Hi-C, RADICL, or GPSeq for CN calling."
+                ),
+                Some("GPSEQ") => eprintln!(
+                    "      Warning: GPSeq coverage reflects nuclear radial position (chromatin proximity \
+to the nuclear lamina), not raw copy number. Short timepoints (≤1 min) are \
+strongly biased toward peripheral/lamin-associated chromatin; use ≥20 min \
+timepoints for CN inference and interpret results with caution."
+                ),
+                _ => {}
+            }
+
             let input_count = [bam.is_some(), cool.is_some(), hic.is_some()]
                 .into_iter()
                 .filter(|present| *present)
