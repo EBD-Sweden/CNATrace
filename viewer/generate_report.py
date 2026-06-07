@@ -107,11 +107,46 @@ def main():
     gains = sum(1 for s in segments if s['cn_state'] > 2)
     amps  = sum(1 for s in segments if s['cn_state'] >= 5)
 
+    # length-weighted CN distribution
+    # — standard chromosomes only (no GL/JH contigs), same set as the genome plot
+    # — exclude log2 < -3.5 (mappability floor / assembly gaps)
+    # — split chrX CN<2 into its own bucket (sex-chr hemizygosity, not somatic deletion)
+    _std_chroms = set(chrom_order)
+    # buckets: 0=auto hom-del, 1=auto del, 2=chrX del, 3=normal, 4=gain, 5=amp
+    _bp = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
+    for s in segments:
+        c = s['chrom'] if s['chrom'].startswith('chr') else 'chr' + s['chrom']
+        if c not in _std_chroms:
+            continue
+        if s['log2_ratio'] < -3.5:
+            continue
+        cn = s['cn_state']
+        length = s['end'] - s['start']
+        if c == 'chrX' and cn < 2:
+            _bp[2] += length
+        elif cn == 0:   _bp[0] += length
+        elif cn == 1:   _bp[1] += length
+        elif cn == 2:   _bp[3] += length
+        elif cn <= 4:   _bp[4] += length
+        else:           _bp[5] += length
+
+    _ref_total_bp = sum(chrom_sizes.get(c, 0) for c in chrom_order)
+    _callable_bp  = sum(_bp.values())
+    _uncalled_bp  = max(0, _ref_total_bp - _callable_bp)
+    _ref_base     = _ref_total_bp or 1
+    cn_dist = {k: v / _ref_base * 100 for k, v in _bp.items()}
+    cn_dist[6] = _uncalled_bp / _ref_base * 100
+
+    chrx_loss_pct = cn_dist.get(2, 0)
+
     html = build_html(
         sample_name=sample_name,
         segments=segments,
         bins=bins,
         dels=dels, gains=gains, amps=amps,
+        cn_dist=cn_dist,
+        chrx_loss_pct=chrx_loss_pct,
+        is_mouse=is_mouse,
         summary=summary,
         chrom_order=chrom_order,
         chrom_sizes=chrom_sizes,
@@ -120,8 +155,8 @@ def main():
     print(f"Report → {output_path}")
 
 
-def build_html(sample_name, segments, bins, dels, gains, amps,
-               summary, chrom_order, chrom_sizes):
+def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
+               chrx_loss_pct, is_mouse, summary, chrom_order, chrom_sizes):
 
     seg_json   = json.dumps(segments)
     bins_json  = json.dumps(bins) if bins else 'null'
@@ -137,7 +172,63 @@ def build_html(sample_name, segments, bins, dels, gains, amps,
     gc_skip    = summary.get('gc_skipped_due_to_weak_bias', None)
     runtime    = summary.get('runtime_total_s', '')
 
+    # CN distribution bar
+    # buckets: 0=auto hom-del, 1=auto del, 2=chrX hemizygosity, 3=normal, 4=gain, 5=amp, 6=uncalled
+    _bar_defs = [
+        (0, '#1d4ed8', 'Hom. deletion, autosomal (CN=0)'),
+        (1, '#93c5fd', 'Deletion, autosomal (CN=1)'),
+        (2, '#a78bfa', 'chrX hemizygosity (CN<2, sex chr.)'),
+        (3, '#9ca3af', 'Normal (CN=2)'),
+        (4, '#f87171', 'Gain (CN=3–4)'),
+        (5, '#b91c1c', 'Amplification (CN≥5)'),
+        (6, '#e5e7eb', 'Uncalled / unmappable'),
+    ]
+    _segs_html = ''
+    _leg_html  = ''
+    for _bucket, _col, _lbl in _bar_defs:
+        _pct = cn_dist.get(_bucket, 0)
+        if _pct < 0.05:
+            continue
+        _label_str = f'{_pct:.1f}%' if _pct > 3 else ''
+        _txt_color = '#6b7280' if _bucket == 6 else '#fff'
+        _segs_html += (f'<div class="cn-seg" style="width:{_pct:.3f}%;background:{_col};color:{_txt_color}" '
+                       f'title="{_lbl}: {_pct:.2f}%">{_label_str}</div>')
+        _leg_html  += (f'<div class="cn-li"><div class="cn-swatch" style="background:{_col}"></div>'
+                       f'{_lbl} — {_pct:.1f}%</div>')
+
+    # sex chromosome / chrY footnotes
+    _notes = []
+    if chrx_loss_pct > 5:
+        _notes.append(
+            f'<b>chrX (purple)</b>: {chrx_loss_pct:.1f}% of the callable genome shows reduced copy number '
+            f'due to sex-chromosome hemizygosity (one X copy in male-derived cells). '
+            f'This is not a somatic deletion.'
+        )
+    _chry_label = 'mm10 chrY' if is_mouse else 'chrY'
+    _chry_reason = (
+        'Mouse chrY is >95% ampliconic repeats and heterochromatin '
+        '(Ssty/Sly/Rbmy gene families) — no unique alignments possible, '
+        'so all bins hit the log₂ = −5 floor and are excluded from this plot.'
+        if is_mouse else
+        'Human chrY has a large non-recombining region with many repetitive '
+        'sequences; most bins are unmappable and excluded from this plot.'
+    )
+    _notes.append(f'<b>{_chry_label}</b>: {_chry_reason}')
+    _footnote_html = ''.join(
+        f'<div class="cn-note">ⓘ {n}</div>' for n in _notes
+    )
+
+    dist_html = f'''<div class="card">
+    <div class="card-title" style="margin-bottom:8px">Genome coverage by CN state — % of total reference (chr1–chrY, no assembly contigs)</div>
+    <div class="cn-bar-wrap">
+      <div class="cn-bar">{_segs_html}</div>
+    </div>
+    <div class="cn-legend">{_leg_html}</div>
+    {_footnote_html}
+  </div>'''
+
     meta_rows = ''
+    cmd_html  = ''
     if summary:
         def row(label, val):
             return f'<tr><td class="ml">{label}</td><td class="mv">{val}</td></tr>'
@@ -154,6 +245,30 @@ def build_html(sample_name, segments, bins, dels, gains, amps,
         if runtime:    meta_rows += row('Runtime', f'{float(runtime):.1f} s')
         meta_rows += row('Segments', f'{n_seg:,}')
         if n_bins:     meta_rows += row('Bins', f'{n_bins:,}')
+
+        # reconstruct command from summary fields
+        cmd_parts = ['cnunify run']
+        input_path = summary.get('input_path', '')
+        fasta_path = summary.get('fasta', '')
+        input_type = summary.get('input_type', 'bam')
+        flag = '--bam' if input_type == 'bam' else '--counts'
+        if input_path:  cmd_parts.append(f'  {flag} {input_path}')
+        if fasta_path and input_type == 'bam':
+            cmd_parts.append(f'  --fasta {fasta_path}')
+        if assay:       cmd_parts.append(f'  --assay {assay}')
+        if bin_size:    cmd_parts.append(f'  --bin-size {bin_size}')
+        mq = summary.get('min_mapq')
+        if mq is not None: cmd_parts.append(f'  --min-mapq {mq}')
+        if method and method not in ('auto', ''):
+            cmd_parts.append(f'  --gc-method {method}')
+        if n_bins:      cmd_parts.append(f'  --output-bins')
+        out = summary.get('output_profile', '')
+        if out:         cmd_parts.append(f'  --output {out}')
+        cmd_str = ' \\\n'.join(cmd_parts)
+        cmd_html = f'''<div class="card">
+    <div class="card-title">Run command</div>
+    <pre class="cmd-block">{cmd_str}</pre>
+  </div>'''
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -179,6 +294,7 @@ a{{color:#0d6efd}}
 .sc-label{{font-size:11px;color:#6c757d;text-transform:uppercase;letter-spacing:.5px}}
 .sc-value{{font-size:22px;font-weight:700;margin-top:2px;color:#212529}}
 .sc-value.red{{color:#dc3545}}.sc-value.blue{{color:#0d6efd}}.sc-value.gold{{color:#fd7e14}}
+.sc-sub{{font-size:10px;color:#adb5bd;margin-top:1px}}
 /* ── plot card ── */
 .card{{background:#fff;border:1px solid #dee2e6;border-radius:6px;padding:16px;margin-bottom:20px}}
 #genome-view{{width:100%;height:360px;position:relative}}
@@ -205,6 +321,17 @@ a{{color:#0d6efd}}
 .ml{{color:#6c757d;white-space:nowrap;width:160px}}
 .mv{{color:#212529;font-weight:500}}
 .badge{{background:#e9ecef;color:#495057;font-size:11px;padding:1px 6px;border-radius:3px;font-weight:normal}}
+/* ── CN distribution bar ── */
+.cn-bar-wrap{{margin:10px 0 4px}}
+.cn-bar{{display:flex;height:28px;border-radius:4px;overflow:hidden;width:100%}}
+.cn-seg{{display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#fff;min-width:0;overflow:hidden;white-space:nowrap;transition:opacity .15s}}
+.cn-seg:hover{{opacity:.82;cursor:default}}
+.cn-legend{{display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:#495057}}
+.cn-li{{display:flex;align-items:center;gap:5px}}
+.cn-swatch{{width:12px;height:12px;border-radius:2px;flex-shrink:0}}
+.cn-note{{margin-top:8px;font-size:11.5px;color:#6c757d;line-height:1.5;border-left:3px solid #dee2e6;padding-left:8px}}
+/* ── command block ── */
+.cmd-block{{background:#f8f9fa;color:#212529;font-family:monospace;font-size:12.5px;line-height:1.7;padding:14px 18px;border-radius:6px;border:1px solid #dee2e6;overflow-x:auto;white-space:pre;margin:0}}
 /* ── footer ── */
 .footer{{font-size:11px;color:#adb5bd;text-align:center;padding:20px 0}}
 </style>
@@ -221,10 +348,7 @@ a{{color:#0d6efd}}
 </div>
 <div class="wrap">
   <div class="stats">
-    <div class="sc"><div class="sc-label">Segments</div><div class="sc-value">{n_seg:,}</div></div>
-    <div class="sc"><div class="sc-label">Deletions (CN&lt;2)</div><div class="sc-value red">{dels:,}</div></div>
-    <div class="sc"><div class="sc-label">Gains (CN&gt;2)</div><div class="sc-value blue">{gains:,}</div></div>
-    <div class="sc"><div class="sc-label">Amplifications (CN≥5)</div><div class="sc-value gold">{amps:,}</div></div>
+    <div class="sc"><div class="sc-label">CBS Segments</div><div class="sc-value">{n_seg:,}</div></div>
     {"" if not n_bins else f'<div class="sc"><div class="sc-label">Bins</div><div class="sc-value">{n_bins:,}</div></div>'}
   </div>
 
@@ -244,6 +368,10 @@ a{{color:#0d6efd}}
     </div>
     <div id="genome-view"><canvas id="scatter-canvas"></canvas></div>
   </div>
+
+  {dist_html}
+
+  {cmd_html}
 
   {"" if not meta_rows else f'''<div class="card">
     <div class="card-title">Run metadata</div>
@@ -354,7 +482,7 @@ function render() {{
   /* layer 1: bin scatter — light grey */
   if (showBins) {{
     const dotR = BINS && BINS.length ? 1.1 : 1.5;
-    ctx.fillStyle = BINS && BINS.length ? 'rgba(130,130,130,0.20)' : 'rgba(150,150,150,0.35)';
+    ctx.fillStyle = BINS && BINS.length ? 'rgba(180,180,180,0.28)' : 'rgba(190,190,190,0.40)';
     for (const b of dotSrc) {{
       const c = b.chrom.startsWith('chr') ? b.chrom : 'chr'+b.chrom;
       if (!chromOffsets.hasOwnProperty(c)) continue;
@@ -365,9 +493,26 @@ function render() {{
     }}
   }}
 
-  /* layer 2: segment lines — red */
+  /* layer 2: segment lines — red, bold with glow */
   if (showSegs) {{
-    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 2.5; ctx.lineCap = 'butt';
+    ctx.lineCap = 'butt';
+    /* glow pass */
+    ctx.strokeStyle = 'rgba(239,68,68,0.25)'; ctx.lineWidth = 10;
+    ctx.shadowColor = 'rgba(239,68,68,0.5)'; ctx.shadowBlur = 6;
+    for (const c of chroms) {{
+      const offset = chromOffsets[c];
+      for (const s of (byChrom[c]||[])) {{
+        const y = yPos(s.log2_ratio);
+        if (y < mt || y > mt+ph) continue;
+        ctx.beginPath();
+        ctx.moveTo(xPos(offset+s.start), y);
+        ctx.lineTo(xPos(offset+s.end),   y);
+        ctx.stroke();
+      }}
+    }}
+    /* solid pass */
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 4;
     for (const c of chroms) {{
       const offset = chromOffsets[c];
       for (const s of (byChrom[c]||[])) {{

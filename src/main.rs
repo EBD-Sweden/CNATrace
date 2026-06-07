@@ -165,17 +165,17 @@ enum Commands {
         /// Optional reference label for manifest/summary metadata (e.g. hg38, mm10).
         #[arg(long)]
         reference: Option<String>,
-        /// GC correction method: none | loess | modal | hmm | quantile | markov
+        /// GC bias correction method: none | loess | modal | hmm | quantile | markov
         /// If omitted, auto-selects based on --assay (see auto_method_for_assay).
         /// Recommended: loess (WGS/ATAC/HiC), modal (CUTTAG/RADICL), hmm (ChIP),
         /// none (CUTRUN/RNAseq). 'quantile' and 'markov' are experimental and not
         /// recommended for production use.
         #[arg(long)]
-        method: Option<String>,
+        gc_method: Option<String>,
         /// Skip GC correction when GC–log(coverage) r² is below this threshold.
         /// Default 0.3 for WGS (skip when bias is absent — improves r by ~0.045).
         /// Non-WGS assays always apply correction regardless of this value.
-        /// Ignored when --method is none.
+        /// Ignored when --gc-method is none.
         #[arg(long, default_value = "0.3")]
         gc_bias_threshold: f64,
         /// Minimum BAM mapping quality. 0 = no filter. Set to 40 to mirror the
@@ -246,9 +246,9 @@ enum Commands {
         #[arg(long)]
         output: String,
         #[arg(long, default_value = "loess")]
-        method: String,
+        gc_method: String,
         /// Skip GC correction when GC–log(coverage) r² is below this threshold.
-        /// Default 0.0 = always apply. Ignored when --method is none.
+        /// Default 0.0 = always apply. Ignored when --gc-method is none.
         #[arg(long, default_value = "0.0")]
         gc_bias_threshold: f64,
     },
@@ -384,7 +384,7 @@ fn main() -> Result<()> {
             sample_id,
             assay,
             reference,
-            method,
+            gc_method,
             min_mapq,
             gc_bias_threshold,
             blacklist,
@@ -395,15 +395,15 @@ fn main() -> Result<()> {
             output_bins,
         } => {
             ensure_positive_bin_size(bin_size)?;
-            // Resolve GC method: explicit --method wins; otherwise auto-select per --assay.
-            let (gc_method, method_source) = match method.as_deref() {
+            // Resolve GC method: explicit --gc-method wins; otherwise auto-select per --assay.
+            let (gc_method, method_source) = match gc_method.as_deref() {
                 Some(s) => (GcMethod::from_str(s)?, "explicit"),
                 None => (gc_correct::auto_method_for_assay(assay.as_deref()), "auto"),
             };
             let method = gc_method.name().to_string();
             if method_source == "auto" {
                 eprintln!(
-                    "      Auto-selected --method {} (assay={})",
+                    "      Auto-selected --gc-method {} (assay={})",
                     method,
                     assay.as_deref().unwrap_or("unspecified")
                 );
@@ -629,11 +629,11 @@ timepoints for CN inference and interpret results with caution."
             counts,
             fasta,
             output,
-            method,
+            gc_method,
             gc_bias_threshold,
         } => {
             ensure_file_exists(&counts, "--counts")?;
-            let gc_method = GcMethod::from_str(&method)?;
+            let gc_method = GcMethod::from_str(&gc_method)?;
             if gc_method != GcMethod::None {
                 let fasta_path = fasta.as_deref().ok_or_else(|| {
                     anyhow::anyhow!("--fasta is required for method '{}'", gc_method.name())
