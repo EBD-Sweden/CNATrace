@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 
 mod benchmark;
 mod call;
+mod classify_genes;
 mod compare;
 mod cool;
 mod count;
@@ -370,6 +371,26 @@ enum Commands {
         /// Optional TSV output path for per-chromosome metrics.
         #[arg(long)]
         output: Option<String>,
+    },
+
+    /// Classify genes as dosage-explained, super-dosage, compensated, or diploid
+    /// by joining a CN profile with a gene expression table.
+    ClassifyGenes {
+        /// CN profile TSV (cn_profile.tsv output from cnunify call)
+        #[arg(long)]
+        cn_profile: PathBuf,
+        /// Gene expression TSV with gene_id column and *_tpm columns
+        #[arg(long)]
+        expression: PathBuf,
+        /// Gene annotation BED file (chrom, start, end, gene_id, gene_name, strand)
+        #[arg(long)]
+        gene_bed: PathBuf,
+        /// Output per-gene classification TSV
+        #[arg(long)]
+        output: PathBuf,
+        /// Optional per-chromosome summary TSV
+        #[arg(long)]
+        summary: Option<PathBuf>,
     },
 
     /// Aggregate per-sample run_summary.json files from a results tree.
@@ -743,6 +764,22 @@ timepoints for CN inference and interpret results with caution."
             output,
         } => {
             compare::run_compare(&profile_a, &profile_b, bin_size, output.as_deref())?;
+        }
+
+        Commands::ClassifyGenes {
+            cn_profile,
+            expression,
+            gene_bed,
+            output,
+            summary,
+        } => {
+            classify_genes::run_classify_genes(
+                cn_profile.to_str().unwrap(),
+                expression.to_str().unwrap(),
+                gene_bed.to_str().unwrap(),
+                output.to_str().unwrap(),
+                summary.as_deref().and_then(|p| p.to_str()),
+            )?;
         }
 
         Commands::SummarizeRuns {
