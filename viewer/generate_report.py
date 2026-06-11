@@ -11,6 +11,8 @@ If run_summary.json exists alongside the profile, metadata is shown.
 
 import sys, csv, json
 from pathlib import Path
+import plotly.graph_objects as go
+import plotly.io as pio
 
 CHROM_ORDER = [
     'chr1','chr2','chr3','chr4','chr5','chr6','chr7','chr8','chr9','chr10',
@@ -155,13 +157,160 @@ def main():
     print(f"Report → {output_path}")
 
 
+def build_genome_plot(segments, bins, chrom_order, chrom_sizes):
+    """Return a self-contained Plotly HTML div for the genome-wide CN profile."""
+    def norm(c):
+        return c if c.startswith('chr') else 'chr' + c
+
+    seg_chroms = {norm(s['chrom']) for s in segments}
+    used_chroms = [c for c in chrom_order if c in seg_chroms]
+
+    offsets = {}
+    cumlen = 0
+    for c in used_chroms:
+        offsets[c] = cumlen
+        cumlen += chrom_sizes.get(c, 0)
+
+    # y range: use both bins and segments, clip floor at -5
+    all_log2 = [b['log2_ratio'] for b in (bins if bins else []) + segments
+                if b['log2_ratio'] > -5.0 and b['log2_ratio'] < 20]
+    y_max = max(2.0, (max(all_log2) + 0.5) if all_log2 else 2.5)
+    y_min = max(-5.0, (min(all_log2) - 0.3) if all_log2 else -2.0)
+
+    traces = []
+
+    if bins:
+        bx, by, btext = [], [], []
+        for b in bins:
+            c = norm(b['chrom'])
+            if c not in offsets or b['log2_ratio'] < -5.0:
+                continue
+            mid = offsets[c] + (b['start'] + b['end']) // 2
+            bx.append(mid)
+            by.append(b['log2_ratio'])
+            btext.append(f"{c}:{b['start']:,}–{b['end']:,}<br>log2={b['log2_ratio']:.3f}")
+        traces.append(go.Scattergl(
+            x=bx, y=by,
+            mode='markers',
+            marker=dict(size=2, color='rgba(156,163,175,0.45)', line=dict(width=0)),
+            hovertemplate='%{text}<extra>Bin</extra>',
+            text=btext,
+            name='Bins',
+            showlegend=True,
+        ))
+
+    # Segments colored to match the CN distribution bar panel exactly.
+    CN_STYLE = {
+        2:      ('#9ca3af', 'CN=2 (normal)'),
+        1:      ('#93c5fd', 'CN=1 (del.)'),
+        0:      ('#1d4ed8', 'CN=0 (hom. del.)'),
+        'gain': ('#f87171', 'CN=3–4 (gain)'),
+        'amp':  ('#b91c1c', 'CN≥5 (amp.)'),
+    }
+    def cn_key(cn):
+        if cn <= 0: return 0
+        if cn == 1: return 1
+        if cn == 2: return 2
+        if cn <= 4: return 'gain'
+        return 'amp'
+
+    from collections import defaultdict
+    seg_groups = defaultdict(list)
+    for s in segments:
+        seg_groups[cn_key(s['cn_state'])].append(s)
+
+    first_seg = True
+    for key in [2, 1, 0, 'gain', 'amp']:
+        group = seg_groups.get(key, [])
+        if not group:
+            continue
+        color, cn_label = CN_STYLE[key]
+        sx, sy, stext = [], [], []
+        for s in group:
+            c = norm(s['chrom'])
+            if c not in offsets:
+                continue
+            x0 = offsets[c] + s['start']
+            x1 = offsets[c] + s['end']
+            lbl = f"{c}:{s['start']:,}–{s['end']:,}<br>CN={s['cn_state']}<br>log2={s['log2_ratio']:.3f}"
+            sx += [x0, x1, None]
+            sy += [s['log2_ratio'], s['log2_ratio'], None]
+            stext += [lbl, lbl, None]
+        traces.append(go.Scattergl(
+            x=sx, y=sy,
+            mode='lines',
+            line=dict(color=color, width=4),
+            hovertemplate='%{text}<extra>' + cn_label + '</extra>',
+            text=stext,
+            name='Segments',
+            legendgroup='segments',
+            connectgaps=False,
+            showlegend=first_seg,
+        ))
+        first_seg = False
+
+    shapes = []
+    tickvals, ticktext_list = [], []
+    for i, c in enumerate(used_chroms):
+        x0 = offsets[c]
+        x1 = x0 + chrom_sizes.get(c, 0)
+        if i % 2 == 1:
+            shapes.append(dict(
+                type='rect', x0=x0, x1=x1, y0=y_min, y1=y_max,
+                fillcolor='rgba(0,0,0,0.04)', line=dict(width=0), layer='below',
+            ))
+        tickvals.append((x0 + x1) // 2)
+        ticktext_list.append(c.replace('chr', ''))
+
+    shapes.append(dict(
+        type='line', x0=0, x1=cumlen, y0=0, y1=0,
+        line=dict(color='#9ca3af', width=1, dash='dot'), layer='below',
+    ))
+
+    fig = go.Figure(data=traces)
+    fig.update_layout(
+        height=380,
+        xaxis=dict(
+            tickmode='array', tickvals=tickvals, ticktext=ticktext_list,
+            showgrid=False, zeroline=False, title=None,
+            range=[0, cumlen], tickfont=dict(size=10),
+        ),
+        yaxis=dict(
+            title='log₂ ratio', zeroline=False,
+            gridcolor='#f0f0f0', range=[y_min, y_max],
+            tickfont=dict(size=11),
+        ),
+        shapes=shapes,
+        hovermode='closest',
+        legend=dict(
+            orientation='h',
+            yanchor='bottom', y=1.01,
+            xanchor='right', x=1,
+            font=dict(size=11),
+        ),
+        margin=dict(l=60, r=20, t=20, b=60),
+        plot_bgcolor='white',
+        paper_bgcolor='white',
+    )
+
+    return pio.to_html(
+        fig,
+        include_plotlyjs=True,
+        full_html=False,
+        config={
+            'responsive': True,
+            'displaylogo': False,
+            'toImageButtonOptions': {'format': 'png', 'scale': 3, 'filename': 'cn_profile'},
+            'modeBarButtonsToRemove': ['select2d', 'lasso2d'],
+        },
+        div_id='genome-plotly',
+    )
+
+
 def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
                chrx_loss_pct, is_mouse, summary, chrom_order, chrom_sizes):
 
-    seg_json   = json.dumps(segments)
-    bins_json  = json.dumps(bins) if bins else 'null'
-    co_json    = json.dumps(chrom_order)
-    cs_json    = json.dumps(chrom_sizes)
+    genome_plot_html = build_genome_plot(segments, bins, chrom_order, chrom_sizes)
     n_seg      = len(segments)
     n_bins     = len(bins)
     bin_size   = summary.get('bin_size', '')
@@ -280,48 +429,25 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
 *,*::before,*::after{{box-sizing:border-box;margin:0;padding:0}}
 body{{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f5f6fa;color:#212529;font-size:14px}}
 a{{color:#0d6efd}}
-/* ── header ── */
 .hdr{{background:#343a40;color:#fff;padding:14px 32px;display:flex;align-items:center;gap:16px}}
 .hdr-logo{{font-size:18px;font-weight:700;letter-spacing:.5px;color:#adb5bd}}
 .hdr-logo span{{color:#fff}}
 .hdr-title{{font-size:15px;font-weight:600}}
 .hdr-sub{{font-size:12px;color:#adb5bd;margin-top:2px}}
-/* ── layout ── */
 .wrap{{max-width:1400px;margin:0 auto;padding:24px 32px}}
-/* ── stats ── */
 .stats{{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:20px}}
 .sc{{background:#fff;border:1px solid #dee2e6;border-radius:6px;padding:12px 18px;min-width:120px}}
 .sc-label{{font-size:11px;color:#6c757d;text-transform:uppercase;letter-spacing:.5px}}
 .sc-value{{font-size:22px;font-weight:700;margin-top:2px;color:#212529}}
 .sc-value.red{{color:#dc3545}}.sc-value.blue{{color:#0d6efd}}.sc-value.gold{{color:#fd7e14}}
 .sc-sub{{font-size:10px;color:#adb5bd;margin-top:1px}}
-/* ── plot card ── */
 .card{{background:#fff;border:1px solid #dee2e6;border-radius:6px;padding:16px;margin-bottom:20px}}
-#genome-view{{width:100%;height:360px;position:relative}}
-#scatter-canvas{{width:100%;height:100%;display:block}}
-/* ── plot controls / toggles ── */
-.plot-toolbar{{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px}}
-.card-title{{font-size:13px;font-weight:600;color:#495057}}
-.toggles{{display:flex;gap:8px;flex-wrap:wrap}}
-.tog{{display:inline-flex;align-items:center;gap:6px;cursor:pointer;padding:4px 12px 4px 8px;border-radius:20px;border:1.5px solid #dee2e6;font-size:12px;font-weight:500;color:#495057;background:#fff;user-select:none;transition:all .15s}}
-.tog input{{display:none}}
-.tog-swatch{{width:10px;height:10px;border-radius:50%;flex-shrink:0}}
-.tog.active{{border-color:transparent;color:#fff}}
-.tog.active.bins{{background:#6c757d;border-color:#6c757d}}
-.tog.active.segs{{background:#ef4444;border-color:#ef4444}}
-.tog:not(.active){{opacity:.55}}
-/* ── legend ── */
-.legend{{display:flex;gap:20px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:#495057}}
-.li{{display:flex;align-items:center;gap:6px}}
-.li-dot{{width:10px;height:10px;border-radius:50%;background:#aaa;opacity:.7}}
-.li-line{{width:22px;height:3px;border-radius:2px;background:#ef4444}}
-/* ── meta table ── */
+.card-title{{font-size:13px;font-weight:600;color:#495057;margin-bottom:10px}}
 .meta-table{{border-collapse:collapse;width:100%;font-size:13px}}
 .meta-table td{{padding:6px 12px;border-bottom:1px solid #f0f0f0}}
 .ml{{color:#6c757d;white-space:nowrap;width:160px}}
 .mv{{color:#212529;font-weight:500}}
 .badge{{background:#e9ecef;color:#495057;font-size:11px;padding:1px 6px;border-radius:3px;font-weight:normal}}
-/* ── CN distribution bar ── */
 .cn-bar-wrap{{margin:10px 0 4px}}
 .cn-bar{{display:flex;height:28px;border-radius:4px;overflow:hidden;width:100%}}
 .cn-seg{{display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#fff;min-width:0;overflow:hidden;white-space:nowrap;transition:opacity .15s}}
@@ -330,9 +456,7 @@ a{{color:#0d6efd}}
 .cn-li{{display:flex;align-items:center;gap:5px}}
 .cn-swatch{{width:12px;height:12px;border-radius:2px;flex-shrink:0}}
 .cn-note{{margin-top:8px;font-size:11.5px;color:#6c757d;line-height:1.5;border-left:3px solid #dee2e6;padding-left:8px}}
-/* ── command block ── */
 .cmd-block{{background:#f8f9fa;color:#212529;font-family:monospace;font-size:12.5px;line-height:1.7;padding:14px 18px;border-radius:6px;border:1px solid #dee2e6;overflow-x:auto;white-space:pre;margin:0}}
-/* ── footer ── */
 .footer{{font-size:11px;color:#adb5bd;text-align:center;padding:20px 0}}
 </style>
 </head>
@@ -353,20 +477,15 @@ a{{color:#0d6efd}}
   </div>
 
   <div class="card">
-    <div class="plot-toolbar">
-      <div class="card-title">Genome-wide CN profile</div>
-      <div class="toggles">
-        {"" if not n_bins else '''<label class="tog active bins" id="tog-bins" onclick="toggleLayer('bins',this)">
-          <input type="checkbox" checked>
-          <span class="tog-swatch" style="background:#fff;opacity:.8"></span>Bins
-        </label>'''}
-        <label class="tog active segs" id="tog-segs" onclick="toggleLayer('segs',this)">
-          <input type="checkbox" checked>
-          <span class="tog-swatch" style="background:#fff;opacity:.8"></span>Segments
-        </label>
-      </div>
+    <div class="card-title">Genome-wide CN profile</div>
+    {genome_plot_html}
+    <div class="cn-legend" style="margin-top:10px;padding-top:8px;border-top:1px solid #f0f0f0">
+      <div class="cn-li"><div class="cn-swatch" style="background:#9ca3af;border-radius:2px;height:4px;width:18px"></div>CN=2 Normal</div>
+      <div class="cn-li"><div class="cn-swatch" style="background:#f87171;border-radius:2px;height:4px;width:18px"></div>CN=3–4 Gain</div>
+      <div class="cn-li"><div class="cn-swatch" style="background:#93c5fd;border-radius:2px;height:4px;width:18px"></div>CN=1 Deletion</div>
+      <div class="cn-li"><div class="cn-swatch" style="background:#1d4ed8;border-radius:2px;height:4px;width:18px"></div>CN=0 Hom. deletion</div>
+      <div class="cn-li"><div class="cn-swatch" style="background:#b91c1c;border-radius:2px;height:4px;width:18px"></div>CN≥5 Amplification</div>
     </div>
-    <div id="genome-view"><canvas id="scatter-canvas"></canvas></div>
   </div>
 
   {dist_html}
@@ -379,157 +498,6 @@ a{{color:#0d6efd}}
   </div>'''}
 </div>
 <div class="footer">Generated by cnunify &mdash; <a href="https://github.com/EBD-Sweden/CNATrace">CNATrace</a></div>
-
-<script>
-const SEGMENTS   = {seg_json};
-const BINS       = {bins_json};
-const CHROM_ORDER = {co_json};
-const CHROM_SIZES = {cs_json};
-
-let showBins = true;
-let showSegs = true;
-
-function toggleLayer(layer, el) {{
-  if (layer === 'bins') showBins = !showBins;
-  else                  showSegs = !showSegs;
-  el.classList.toggle('active', layer === 'bins' ? showBins : showSegs);
-  render();
-}}
-
-function render() {{
-  const byChrom = {{}};
-  for (const s of SEGMENTS) {{
-    const c = s.chrom.startsWith('chr') ? s.chrom : 'chr'+s.chrom;
-    (byChrom[c] = byChrom[c]||[]).push({{...s, chrom:c}});
-  }}
-  const chroms = CHROM_ORDER.filter(c => byChrom[c]);
-
-  let genomeLen = 0;
-  const chromOffsets = {{}};
-  for (const c of chroms) {{
-    chromOffsets[c] = genomeLen;
-    genomeLen += CHROM_SIZES[c] || byChrom[c][byChrom[c].length-1]?.end || 1;
-  }}
-
-  const dotSrc = BINS && BINS.length ? BINS : SEGMENTS.map(s => ({{...s, chrom: s.chrom.startsWith('chr')?s.chrom:'chr'+s.chrom}}));
-
-  let yMin = -2, yMax = 2;
-  for (const b of dotSrc) {{
-    if (b.log2_ratio < yMin) yMin = b.log2_ratio;
-    if (b.log2_ratio > yMax) yMax = b.log2_ratio;
-  }}
-  yMin = Math.floor(yMin - 0.5);
-  yMax = Math.ceil(yMax + 0.5);
-
-  const view = document.getElementById('genome-view');
-  const canvas = document.getElementById('scatter-canvas');
-  const dpr = window.devicePixelRatio || 1;
-  const W = view.clientWidth, H = view.clientHeight;
-  canvas.width  = W * dpr; canvas.height = H * dpr;
-  const ctx = canvas.getContext('2d');
-  ctx.scale(dpr, dpr);
-
-  const ml=56, mr=16, mt=28, mb=52;
-  const pw=W-ml-mr, ph=H-mt-mb;
-  const xPos = gp => ml + (gp/genomeLen)*pw;
-  const yPos = l2 => mt + (1-(l2-yMin)/(yMax-yMin))*ph;
-
-  /* background */
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, W, H);
-
-  /* y gridlines + labels */
-  ctx.font = '11px -apple-system,BlinkMacSystemFont,sans-serif';
-  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-  for (let v = yMin; v <= yMax; v++) {{
-    const y = yPos(v);
-    ctx.strokeStyle = v === 0 ? '#6b7280' : '#e5e7eb';
-    ctx.lineWidth   = v === 0 ? 1 : 0.5;
-    ctx.beginPath(); ctx.moveTo(ml, y); ctx.lineTo(W-mr, y); ctx.stroke();
-    ctx.fillStyle = '#6b7280';
-    ctx.fillText(v.toString(), ml-6, y);
-  }}
-
-  /* y-axis title */
-  ctx.save();
-  ctx.translate(13, mt+ph/2);
-  ctx.rotate(-Math.PI/2);
-  ctx.fillStyle='#6b7280'; ctx.font='11px -apple-system,sans-serif';
-  ctx.textAlign='center'; ctx.textBaseline='middle';
-  ctx.fillText('log₂ ratio', 0, 0);
-  ctx.restore();
-
-  /* alternating chrom bands + dividers + labels */
-  ctx.font='10px -apple-system,sans-serif';
-  ctx.textAlign='center'; ctx.textBaseline='top';
-  chroms.forEach((c,i) => {{
-    const x0  = xPos(chromOffsets[c]);
-    const x1  = xPos(chromOffsets[c] + (CHROM_SIZES[c]||1));
-    const xMid = (x0+x1)/2;
-    if (i%2===1) {{ ctx.fillStyle='rgba(0,0,0,0.03)'; ctx.fillRect(x0,mt,x1-x0,ph); }}
-    ctx.strokeStyle='#d1d5db'; ctx.lineWidth=0.5;
-    ctx.beginPath(); ctx.moveTo(x0,mt); ctx.lineTo(x0,mt+ph); ctx.stroke();
-    ctx.save();
-    ctx.translate(xMid, mt+ph+5);
-    ctx.rotate(-Math.PI/4);
-    ctx.fillStyle='#374151';
-    ctx.fillText(c.replace('chr',''), 0, 0);
-    ctx.restore();
-  }});
-  ctx.strokeStyle='#d1d5db'; ctx.lineWidth=0.5;
-  ctx.beginPath(); ctx.moveTo(xPos(genomeLen),mt); ctx.lineTo(xPos(genomeLen),mt+ph); ctx.stroke();
-
-  /* layer 1: bin scatter — light grey */
-  if (showBins) {{
-    const dotR = BINS && BINS.length ? 1.1 : 1.5;
-    ctx.fillStyle = BINS && BINS.length ? 'rgba(180,180,180,0.28)' : 'rgba(190,190,190,0.40)';
-    for (const b of dotSrc) {{
-      const c = b.chrom.startsWith('chr') ? b.chrom : 'chr'+b.chrom;
-      if (!chromOffsets.hasOwnProperty(c)) continue;
-      const mid = chromOffsets[c] + (b.start+b.end)/2;
-      const y = yPos(b.log2_ratio);
-      if (y < mt || y > mt+ph) continue;
-      ctx.beginPath(); ctx.arc(xPos(mid), y, dotR, 0, Math.PI*2); ctx.fill();
-    }}
-  }}
-
-  /* layer 2: segment lines — red, bold with glow */
-  if (showSegs) {{
-    ctx.lineCap = 'butt';
-    /* glow pass */
-    ctx.strokeStyle = 'rgba(239,68,68,0.25)'; ctx.lineWidth = 10;
-    ctx.shadowColor = 'rgba(239,68,68,0.5)'; ctx.shadowBlur = 6;
-    for (const c of chroms) {{
-      const offset = chromOffsets[c];
-      for (const s of (byChrom[c]||[])) {{
-        const y = yPos(s.log2_ratio);
-        if (y < mt || y > mt+ph) continue;
-        ctx.beginPath();
-        ctx.moveTo(xPos(offset+s.start), y);
-        ctx.lineTo(xPos(offset+s.end),   y);
-        ctx.stroke();
-      }}
-    }}
-    /* solid pass */
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 4;
-    for (const c of chroms) {{
-      const offset = chromOffsets[c];
-      for (const s of (byChrom[c]||[])) {{
-        const y = yPos(s.log2_ratio);
-        if (y < mt || y > mt+ph) continue;
-        ctx.beginPath();
-        ctx.moveTo(xPos(offset+s.start), y);
-        ctx.lineTo(xPos(offset+s.end),   y);
-        ctx.stroke();
-      }}
-    }}
-  }}
-}}
-
-window.addEventListener('load', render);
-window.addEventListener('resize', render);
-</script>
 </body>
 </html>"""
 

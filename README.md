@@ -122,6 +122,45 @@ chr1   34000000   35500000   -0.980      1
 | ≤ 1.30 | 4 (two-copy gain) |
 | > 1.30 | 5+ (amplification) |
 
+## HTML Report
+
+After a run, generate an interactive self-contained HTML report:
+
+```bash
+python3 viewer/generate_report.py results/SAMPLE/SAMPLE.cn_profile.tsv results/SAMPLE/SAMPLE_report.html
+```
+
+If `SAMPLE.cn_bins.tsv` and `run_summary.json` exist alongside the profile, they are picked up automatically.
+
+The report is a single self-contained HTML file (~15 MB, Plotly bundled inline) that works offline in any browser.
+
+### What it shows
+
+| Panel | Description |
+|---|---|
+| **Genome-wide CN profile** | Interactive Plotly scatter — bins (grey dots) + CBS segments (colored lines). Zoom/pan, hover tooltips showing chrom, position, log₂ ratio and CN state. PNG export (3× scale) via toolbar. |
+| **Genome coverage by CN state** | Length-weighted horizontal bar showing % of reference genome in each CN class. |
+| **Run metadata** | Assay, reference, bin size, GC correction details, runtime. |
+| **Run command** | Reconstructed `cnunify run` command for reproducibility. |
+
+### Segment color coding
+
+Segment colors match the CN distribution bar panel exactly:
+
+| Color | Hex | CN state |
+|---|---|---|
+| Grey | `#9ca3af` | CN=2 Normal |
+| Light blue | `#93c5fd` | CN=1 Deletion |
+| Dark blue | `#1d4ed8` | CN=0 Hom. deletion |
+| Salmon | `#f87171` | CN=3–4 Gain |
+| Dark red | `#b91c1c` | CN≥5 Amplification |
+
+Use the **Bins** / **Segments** legend toggles (top-right of plot) to show/hide each layer. A color swatch legend is shown below the plot.
+
+### Species detection
+
+Mouse genomes (mm9/mm10/GRCm) are detected automatically from `run_summary.json` → correct chromosome set and sizes are used for both the genome plot and CN distribution bar.
+
 ## Validation plan
 
 1. **Round 1** — Run on WGS BAMs, compare to CNVkit ground truth
