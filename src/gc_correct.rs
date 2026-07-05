@@ -141,6 +141,31 @@ pub fn gc_correct_with_seqs(
     bias_threshold: f64,
     peak_mask: Option<&[bool]>,
 ) -> Result<GcCorrectOutcome> {
+    // Guard against silent chromosome-name mismatch (production audit HIGH #2):
+    // if the FASTA uses '1/2/…' while the input uses 'chr1/chr2/…' (or vice
+    // versa), every bin would fall back to gc=0.5 and GC correction becomes a
+    // silent no-op. Detect it instead of returning wrong-but-successful output.
+    if *method != GcMethod::None && !bins.is_empty() {
+        let matched = bins.iter().filter(|b| seqs.contains_key(&b.chrom)).count();
+        if matched == 0 {
+            let example = bins.first().map(|b| b.chrom.as_str()).unwrap_or("?");
+            anyhow::bail!(
+                "None of the {} input contigs match a FASTA sequence name (e.g. input contig '{}' \
+not found in the reference). This is almost always a chromosome-naming mismatch \
+(e.g. 'chr1' vs '1'). Use a reference whose contig names match the input.",
+                bins.len(),
+                example
+            );
+        } else if (matched as f64) < 0.5 * bins.len() as f64 {
+            eprintln!(
+                "      Warning: only {}/{} bins matched a FASTA contig; the rest use gc=0.5 \
+(uncorrected). Possible partial chromosome-naming mismatch — check reference vs input contig names.",
+                matched,
+                bins.len()
+            );
+        }
+    }
+
     let gc_per_bin: Vec<f64> = bins
         .iter()
         .map(|b| {
@@ -483,8 +508,23 @@ fn correct_markov_p(bins: &[BinCount], seqs: &HashMap<String, Vec<u8>>, weight: 
 // ─────────────────────────────────────────────────────────────────────────────
 
 fn read_fasta(path: &str) -> Result<HashMap<String, Vec<u8>>> {
+    // Sniff the gzip magic bytes (0x1f 0x8b) so a .fa.gz / .fa.bgz reference is
+    // decompressed transparently. Previously a gzipped FASTA was read as raw
+    // bytes and silently produced garbage GC content — see production audit HIGH #3.
+    let mut magic = [0u8; 2];
+    {
+        use std::io::Read;
+        let n = File::open(path)?.read(&mut magic)?;
+        magic.iter_mut().skip(n).for_each(|b| *b = 0);
+    }
+    let is_gzip = magic == [0x1f, 0x8b];
     let file = File::open(path)?;
-    let reader = BufReader::new(file);
+    let reader: Box<dyn BufRead> = if is_gzip {
+        Box::new(BufReader::new(flate2::read::MultiGzDecoder::new(file)))
+    } else {
+        Box::new(BufReader::new(file))
+    };
+
     let mut seqs: HashMap<String, Vec<u8>> = HashMap::new();
     let mut current: Option<String> = None;
 
@@ -506,6 +546,10 @@ fn read_fasta(path: &str) -> Result<HashMap<String, Vec<u8>>> {
                 .extend(line.bytes().map(|b| b.to_ascii_uppercase()));
         }
     }
+    anyhow::ensure!(
+        !seqs.is_empty(),
+        "FASTA '{path}' yielded no sequences — is it a valid FASTA (plain or gzipped)?"
+    );
     Ok(seqs)
 }
 
@@ -1150,5 +1194,25 @@ mod tests {
         assert_eq!(seqs.get("chr2").unwrap(), b"NNGC");
 
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn gc_correct_errors_on_total_chrom_name_mismatch() {
+        // Input contigs '1'/'2' but FASTA has 'chr1' → every bin would fall back
+        // to gc=0.5 and correction would be a silent no-op. Must error instead
+        // (production audit HIGH #2).
+        let bins = vec![
+            BinCount { chrom: "1".into(), start: 0, end: 50, count: 10, gc: 0.0 },
+            BinCount { chrom: "2".into(), start: 0, end: 50, count: 20, gc: 0.0 },
+        ];
+        let mut seqs: HashMap<String, Vec<u8>> = HashMap::new();
+        seqs.insert("chr1".into(), b"ACGTACGTAC".to_vec());
+
+        let res = gc_correct_with_seqs(&bins, &seqs, &GcMethod::Loess, 0.0, None);
+        assert!(res.is_err(), "expected error on total chromosome-name mismatch");
+
+        // …but method=none never touches the FASTA, so it must still succeed.
+        let ok = gc_correct_with_seqs(&bins, &seqs, &GcMethod::None, 0.0, None);
+        assert!(ok.is_ok(), "method=none must not trigger the FASTA-match guard");
     }
 }

@@ -15,9 +15,10 @@ RUN cargo build --release
 # ── Runtime stage ─────────────────────────────────────────────────────────────
 FROM debian:bookworm-slim
 
+# cnunify links rust-htslib statically and never shells out to samtools, so the
+# runtime image only needs the compression libs (production audit MEDIUM #9).
 RUN apt-get update && apt-get install -y \
     libbz2-1.0 liblzma5 zlib1g \
-    samtools \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /build/target/release/cnunify /usr/local/bin/cnunify

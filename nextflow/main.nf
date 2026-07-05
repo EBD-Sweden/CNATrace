@@ -130,7 +130,7 @@ process CNUNIFY_RUN {
       ${inputArg} \
       --fasta ${fasta} \
       --bin-size ${bin_size} \
-      --method ${method} \
+      --gc-method ${method} \
       --sample-id ${sample_id} \
       --assay ${assay} \
       --reference ${reference} \

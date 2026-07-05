@@ -91,7 +91,7 @@ fn correct_cli_generates_output_from_counts_and_fasta() {
         fasta.to_str().unwrap(),
         "--output",
         output.to_str().unwrap(),
-        "--method",
+        "--gc-method",
         "loess",
     ]);
     cmd.assert().success();
@@ -169,7 +169,7 @@ fn run_cool_output_dir_writes_contract_files() {
         fasta.to_str().unwrap(),
         "--bin-size",
         "50",
-        "--method",
+        "--gc-method",
         "hmm",
         "--sample-id",
         "test_cool",
@@ -213,7 +213,7 @@ fn run_hic_output_dir_writes_contract_files() {
         fasta.to_str().unwrap(),
         "--bin-size",
         "60",
-        "--method",
+        "--gc-method",
         "hmm",
         "--sample-id",
         "test_hic",

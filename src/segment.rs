@@ -86,6 +86,14 @@ pub fn segment(
     t_threshold: f64,
     min_bins: usize,
 ) -> Result<Vec<Segment>> {
+    // Validate params here so every caller (run/segment/benchmark) is covered.
+    // min_bins==0 would underflow `n.saturating_sub(min_bins - 1)` in best_split.
+    anyhow::ensure!(min_bins >= 1, "--min-bins must be >= 1 (got {min_bins})");
+    anyhow::ensure!(
+        t_threshold.is_finite() && t_threshold >= 0.0,
+        "--t-threshold must be a finite value >= 0 (got {t_threshold})"
+    );
+
     let mut chroms: Vec<String> = Vec::new();
     for b in bins {
         if chroms
