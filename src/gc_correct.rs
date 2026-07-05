@@ -1202,17 +1202,35 @@ mod tests {
         // to gc=0.5 and correction would be a silent no-op. Must error instead
         // (production audit HIGH #2).
         let bins = vec![
-            BinCount { chrom: "1".into(), start: 0, end: 50, count: 10, gc: 0.0 },
-            BinCount { chrom: "2".into(), start: 0, end: 50, count: 20, gc: 0.0 },
+            BinCount {
+                chrom: "1".into(),
+                start: 0,
+                end: 50,
+                count: 10,
+                gc: 0.0,
+            },
+            BinCount {
+                chrom: "2".into(),
+                start: 0,
+                end: 50,
+                count: 20,
+                gc: 0.0,
+            },
         ];
         let mut seqs: HashMap<String, Vec<u8>> = HashMap::new();
         seqs.insert("chr1".into(), b"ACGTACGTAC".to_vec());
 
         let res = gc_correct_with_seqs(&bins, &seqs, &GcMethod::Loess, 0.0, None);
-        assert!(res.is_err(), "expected error on total chromosome-name mismatch");
+        assert!(
+            res.is_err(),
+            "expected error on total chromosome-name mismatch"
+        );
 
         // …but method=none never touches the FASTA, so it must still succeed.
         let ok = gc_correct_with_seqs(&bins, &seqs, &GcMethod::None, 0.0, None);
-        assert!(ok.is_ok(), "method=none must not trigger the FASTA-match guard");
+        assert!(
+            ok.is_ok(),
+            "method=none must not trigger the FASTA-match guard"
+        );
     }
 }

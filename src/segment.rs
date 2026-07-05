@@ -78,14 +78,16 @@ fn cbs_recurse(
     }
     breakpoints.push(offset + split);
     cbs_recurse(&v[..split], offset, breakpoints, t_threshold, min_bins);
-    cbs_recurse(&v[split..], offset + split, breakpoints, t_threshold, min_bins);
+    cbs_recurse(
+        &v[split..],
+        offset + split,
+        breakpoints,
+        t_threshold,
+        min_bins,
+    );
 }
 
-pub fn segment(
-    bins: &[CorrectedBin],
-    t_threshold: f64,
-    min_bins: usize,
-) -> Result<Vec<Segment>> {
+pub fn segment(bins: &[CorrectedBin], t_threshold: f64, min_bins: usize) -> Result<Vec<Segment>> {
     // Validate params here so every caller (run/segment/benchmark) is covered.
     // min_bins==0 would underflow `n.saturating_sub(min_bins - 1)` in best_split.
     anyhow::ensure!(min_bins >= 1, "--min-bins must be >= 1 (got {min_bins})");

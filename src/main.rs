@@ -430,7 +430,8 @@ fn main() -> Result<()> {
             let t_threshold = t_threshold.unwrap_or_else(|| {
                 eprintln!(
                     "      Auto-selected CBS t={:.1} min_bins={} (assay={})",
-                    auto_t, auto_min,
+                    auto_t,
+                    auto_min,
                     assay.as_deref().unwrap_or("unspecified")
                 );
                 auto_t
@@ -539,11 +540,18 @@ timepoints for CN inference and interpret results with caution."
             // assays the metric can't distinguish "flat but needs correction"
             // (e.g. ChIP r²~0.001 still benefits from HMM per the 2026-05-21
             // GC benchmark) — so we don't second-guess A1's choice there.
-            let effective_threshold = match assay.as_deref().map(str::to_ascii_lowercase).as_deref() {
+            let effective_threshold = match assay.as_deref().map(str::to_ascii_lowercase).as_deref()
+            {
                 Some("wgs") => gc_bias_threshold,
                 _ => 0.0,
             };
-            let gc_outcome = gc_correct::gc_correct(&counts, fasta_path, &gc_method, effective_threshold, peak_mask)?;
+            let gc_outcome = gc_correct::gc_correct(
+                &counts,
+                fasta_path,
+                &gc_method,
+                effective_threshold,
+                peak_mask,
+            )?;
             if gc_outcome.skipped_due_to_weak_bias {
                 eprintln!(
                     "      A2: skipped {} (GC–log(count) r²={:.3} < {:.3}); using uncorrected counts",
@@ -579,7 +587,11 @@ timepoints for CN inference and interpret results with caution."
                     .map(|p| p.join(format!("{sample_id}.cn_bins.tsv")))
                     .unwrap_or_else(|| PathBuf::from(format!("{sample_id}.cn_bins.tsv")));
                 io::write_corrected(&bins_path, &corrected)?;
-                eprintln!("      Wrote {} per-bin log2 ratios → {}", corrected.len(), bins_path.display());
+                eprintln!(
+                    "      Wrote {} per-bin log2 ratios → {}",
+                    corrected.len(),
+                    bins_path.display()
+                );
             }
 
             if let (Some(manifest_path), Some(summary_path)) = (manifest_path, summary_path) {
@@ -659,18 +671,26 @@ timepoints for CN inference and interpret results with caution."
             }
             let bins = io::read_bin_counts(&counts)?;
             let fasta_path = fasta.as_deref().unwrap_or("");
-            let outcome = gc_correct::gc_correct(&bins, fasta_path, &gc_method, gc_bias_threshold, None)?;
+            let outcome =
+                gc_correct::gc_correct(&bins, fasta_path, &gc_method, gc_bias_threshold, None)?;
             if outcome.skipped_due_to_weak_bias {
                 eprintln!(
                     "A2: skipped {} (r²={:.3} < {:.3}); writing uncorrected counts",
-                    gc_method.name(), outcome.gc_bias_r2, gc_bias_threshold
+                    gc_method.name(),
+                    outcome.gc_bias_r2,
+                    gc_bias_threshold
                 );
             }
             io::write_corrected(&output, &outcome.bins)?;
             eprintln!("→ {output}");
         }
 
-        Commands::Segment { corrected, output, t_threshold, min_bins } => {
+        Commands::Segment {
+            corrected,
+            output,
+            t_threshold,
+            min_bins,
+        } => {
             let bins = io::read_corrected(&corrected)?;
             let segments = segment::segment(&bins, t_threshold, min_bins)?;
             eprintln!("{} segments", segments.len());

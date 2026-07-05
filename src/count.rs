@@ -103,8 +103,12 @@ pub fn apply_blacklist(bins: &mut Vec<BinCount>, blacklist_path: &str) -> Result
             continue;
         }
         let chrom = cols[0].to_string();
-        let start: u64 = cols[1].parse().with_context(|| format!("Bad BED start: {line}"))?;
-        let end: u64 = cols[2].parse().with_context(|| format!("Bad BED end: {line}"))?;
+        let start: u64 = cols[1]
+            .parse()
+            .with_context(|| format!("Bad BED start: {line}"))?;
+        let end: u64 = cols[2]
+            .parse()
+            .with_context(|| format!("Bad BED end: {line}"))?;
         intervals.entry(chrom).or_default().push((start, end));
     }
     for v in intervals.values_mut() {
@@ -123,7 +127,11 @@ pub fn apply_blacklist(bins: &mut Vec<BinCount>, blacklist_path: &str) -> Result
             }
         }
     }
-    eprintln!("      C2 blacklist: {} / {} bins masked", n_masked, bins.len());
+    eprintln!(
+        "      C2 blacklist: {} / {} bins masked",
+        n_masked,
+        bins.len()
+    );
     Ok(())
 }
 
@@ -133,8 +141,8 @@ pub fn apply_blacklist(bins: &mut Vec<BinCount>, blacklist_path: &str) -> Result
 /// passed to GC correction to exclude peak bins from the regression fit while
 /// still applying the learned model to them.
 pub fn build_peak_mask(bins: &[BinCount], peaks_path: &str) -> Result<Vec<bool>> {
-    let file = File::open(peaks_path)
-        .with_context(|| format!("Cannot open peaks BED: {}", peaks_path))?;
+    let file =
+        File::open(peaks_path).with_context(|| format!("Cannot open peaks BED: {}", peaks_path))?;
     let reader = BufReader::new(file);
 
     let mut intervals: HashMap<String, Vec<(u64, u64)>> = HashMap::new();
@@ -149,8 +157,12 @@ pub fn build_peak_mask(bins: &[BinCount], peaks_path: &str) -> Result<Vec<bool>>
             continue;
         }
         let chrom = cols[0].to_string();
-        let start: u64 = cols[1].parse().with_context(|| format!("Bad BED start: {line}"))?;
-        let end: u64 = cols[2].parse().with_context(|| format!("Bad BED end: {line}"))?;
+        let start: u64 = cols[1]
+            .parse()
+            .with_context(|| format!("Bad BED start: {line}"))?;
+        let end: u64 = cols[2]
+            .parse()
+            .with_context(|| format!("Bad BED end: {line}"))?;
         intervals.entry(chrom).or_default().push((start, end));
     }
     for v in intervals.values_mut() {
@@ -168,7 +180,11 @@ pub fn build_peak_mask(bins: &[BinCount], peaks_path: &str) -> Result<Vec<bool>>
             }
         }
     }
-    eprintln!("      A3 peaks: {} / {} bins overlap peaks (excluded from GC fit)", n_peak, bins.len());
+    eprintln!(
+        "      A3 peaks: {} / {} bins overlap peaks (excluded from GC fit)",
+        n_peak,
+        bins.len()
+    );
     Ok(mask)
 }
 

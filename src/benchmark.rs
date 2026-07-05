@@ -79,7 +79,11 @@ pub fn run_benchmark(
         // Benchmark always runs the requested method (no A2 skip) — that's the point.
         let outcome = gc_correct_with_seqs(&counts, &seqs, method, 0.0, None)?;
         let corrected = outcome.bins;
-        let segments = segment::segment(&corrected, segment::DEFAULT_T_THRESHOLD, segment::DEFAULT_MIN_BINS)?;
+        let segments = segment::segment(
+            &corrected,
+            segment::DEFAULT_T_THRESHOLD,
+            segment::DEFAULT_MIN_BINS,
+        )?;
         let calls = call::call_cn(&segments)?;
         let elapsed = t_start.elapsed().as_secs_f64();
 

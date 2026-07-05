@@ -69,7 +69,10 @@ fn rebin_chrom(segments: &[&CnCall], bin_size: u64) -> RebinnedChrom {
         for bin in first_bin..=last_bin {
             let bin_start = bin as u64 * bin_size;
             let bin_end = bin_start + bin_size;
-            let overlap = seg.end.min(bin_end).saturating_sub(seg.start.max(bin_start));
+            let overlap = seg
+                .end
+                .min(bin_end)
+                .saturating_sub(seg.start.max(bin_start));
             if overlap > best_overlap[bin] {
                 best_overlap[bin] = overlap;
                 log2[bin] = Some(seg.log2_ratio);
@@ -82,10 +85,7 @@ fn rebin_chrom(segments: &[&CnCall], bin_size: u64) -> RebinnedChrom {
 }
 
 /// Group calls by chromosome, keeping only canonical chromosomes.
-fn group_by_chrom<'a>(
-    calls: &'a [CnCall],
-    keep: &[String],
-) -> BTreeMap<String, Vec<&'a CnCall>> {
+fn group_by_chrom<'a>(calls: &'a [CnCall], keep: &[String]) -> BTreeMap<String, Vec<&'a CnCall>> {
     let mut map: BTreeMap<String, Vec<&CnCall>> = BTreeMap::new();
     for c in calls {
         if keep.iter().any(|k| k == &c.chrom) {
