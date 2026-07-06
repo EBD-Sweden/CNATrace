@@ -4,6 +4,7 @@ use std::time::Instant;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
+mod baf;
 mod benchmark;
 mod call;
 mod compare;
@@ -382,6 +383,40 @@ enum Commands {
         /// Output format: tsv | json
         #[arg(long, default_value = "tsv")]
         format: String,
+    },
+
+    /// BAF allele-imbalance QC on a WGS CN profile (opt-in). Uses germline het
+    /// SNP allele depths to separate real amplifications (CN≥4 + allele skew)
+    /// from coverage artifacts, and to flag copy-neutral LOH the depth signal
+    /// misses. WGS only — allele balance in enrichment assays reflects
+    /// regulation, not copy number.
+    Baf {
+        /// Het-SNP allele-depth TSV: columns `chrom pos ref_ad alt_ad`
+        /// (or `chrom pos ref,alt`). Generate with e.g.
+        ///   bcftools query -i 'GT="het"' -f '%CHROM\t%POS\t[%AD]\n' sample.vcf.gz
+        #[arg(long)]
+        snps: String,
+        /// cn_profile.tsv from `cnunify run` for the same sample.
+        #[arg(long)]
+        cn_profile: String,
+        /// Output TSV of per-segment BAF calls.
+        #[arg(long)]
+        output: String,
+        /// Minimum total allele depth for a SNP to be used. Default 3.
+        #[arg(long, default_value = "3")]
+        min_depth: u32,
+        /// |BAF − 0.5| above which a SNP counts as imbalanced (f030). Default 0.30.
+        #[arg(long, default_value = "0.30")]
+        imbalance: f64,
+        /// |z| above which a segment's f030 is called IMBALANCED/LOW_BAF. Default 3.0.
+        #[arg(long, default_value = "3.0")]
+        z_threshold: f64,
+        /// Chromosome whose CN=2 segments set the diploid f030 baseline. Default chr15.
+        #[arg(long, default_value = "chr15")]
+        baseline_chrom: String,
+        /// Minimum het SNPs in a segment before its BAF is judged. Default 10.
+        #[arg(long, default_value = "10")]
+        min_snps_per_segment: usize,
     },
 }
 
@@ -786,6 +821,42 @@ timepoints for CN inference and interpret results with caution."
                 summaries.len(),
                 output_path.display()
             );
+        }
+
+        Commands::Baf {
+            snps,
+            cn_profile,
+            output,
+            min_depth,
+            imbalance,
+            z_threshold,
+            baseline_chrom,
+            min_snps_per_segment,
+        } => {
+            ensure_file_exists(&snps, "--snps")?;
+            ensure_file_exists(&cn_profile, "--cn-profile")?;
+            anyhow::ensure!(
+                (0.0..0.5).contains(&imbalance),
+                "--imbalance must be in [0, 0.5) (got {imbalance})"
+            );
+            anyhow::ensure!(
+                z_threshold >= 0.0 && z_threshold.is_finite(),
+                "--z-threshold must be finite and >= 0 (got {z_threshold})"
+            );
+            let params = baf::BafParams {
+                imbalance,
+                z_threshold,
+                baseline_chrom,
+                min_snps_per_segment,
+            };
+            eprintln!("BAF allele-imbalance QC (WGS)…");
+            let summary = baf::run_baf(&snps, &cn_profile, &output, min_depth, &params)?;
+            let mut keys: Vec<_> = summary.keys().cloned().collect();
+            keys.sort();
+            for k in keys {
+                eprintln!("      {:<16} {}", k, summary[&k]);
+            }
+            eprintln!("Done → {output}");
         }
     }
 

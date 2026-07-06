@@ -122,6 +122,41 @@ chr1   34000000   35500000   -0.980      1
 | ≤ 1.30 | 4 (two-copy gain) |
 | > 1.30 | 5+ (amplification) |
 
+## BAF allele-imbalance QC (optional, WGS only)
+
+Coverage alone cannot tell a real amplification from a coverage artifact, and it
+is blind to copy-neutral loss-of-heterozygosity (LOH — total copies still 2 but
+one parental allele lost). The `baf` subcommand adds that orthogonal signal from
+germline heterozygous SNP allele depths, and refines the CN calls:
+
+```bash
+# 1. Extract this sample's own het SNP allele depths from a VCF:
+bcftools query -i 'GT="het"' -f '%CHROM\t%POS\t[%AD]\n' sample.vcf.gz > sample.het.tsv
+
+# 2. Combine with the cnunify CN profile:
+cnunify baf \
+  --snps sample.het.tsv \
+  --cn-profile results/sample/sample.cn_profile.tsv \
+  --output results/sample/sample.baf_calls.tsv
+```
+
+For each CN segment it computes **f030** (the fraction of het SNPs whose B-allele
+frequency lies more than 0.30 from 0.5, i.e. clearly allele-imbalanced),
+z-scores it against a diploid baseline (CN=2 segments of `--baseline-chrom`,
+default `chr15`), and emits a `combined_call`:
+
+| CN state | allele balance | combined_call | meaning |
+|---|---|---|---|
+| ≥4 | imbalanced | `HIGH_CONF_AMP` | real amplification (coverage + allele skew agree) |
+| ≥4 | balanced | `ARTIFACT_OR_CN3` | coverage gain not backed by allele skew — likely artifact / CN3 |
+| 2 | imbalanced | `LOH_COPYNEUTRAL` | copy-neutral LOH the depth signal misses |
+| 2 | balanced | `DIPLOID` | normal |
+
+WGS only: in enrichment assays (ATAC/ChIP/CUT&*) allele balance reflects
+allele-specific regulation, not copy number, so BAF is not a valid CN signal there.
+Key flags: `--min-depth` (3), `--imbalance` (0.30), `--z-threshold` (3.0),
+`--baseline-chrom` (chr15), `--min-snps-per-segment` (10).
+
 ## HTML Report
 
 After a run, generate an interactive self-contained HTML report:
