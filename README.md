@@ -21,15 +21,37 @@ The codebase is currently being hardened for paper-quality reproducibility:
 - structured per-sample output for Nextflow / ECS style orchestration
 - CI checks for Rust + Python helper scripts
 
-## Build
+## Install
+
+The easy way — one self-contained binary, no build, no Python, no root:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/EBD-Sweden/CNATrace/main/install.sh | sh
+```
+
+This downloads a prebuilt `cnunify` to `~/.local/bin` (override with `CNATRACE_INSTALL_DIR`).
+Works on any modern Linux (glibc ≥ 2.31 — Ubuntu 20.04+, Debian 11+, RHEL/Rocky 9,
+most HPC clusters) and macOS. On HPC/older systems, use the container instead:
+
+```bash
+# Docker
+docker run --rm -v "$PWD:/data" ghcr.io/ebd-sweden/cnatrace cnunify run --bam /data/sample.bam ...
+# Apptainer / Singularity (rootless, for clusters)
+apptainer run docker://ghcr.io/ebd-sweden/cnatrace cnunify run --bam sample.bam ...
+```
+
+See [`PACKAGING.md`](PACKAGING.md) for the full distribution plan (installer, containers,
+release process) and how the results view and public dataset finder are shipped.
+
+## Build from source
+
+Only needed for development. Requires cmake (to build the bundled HDF5) and clang:
 
 ```bash
 # System deps (Ubuntu/Debian)
-sudo apt-get install -y clang libclang-dev libbz2-dev liblzma-dev zlib1g-dev samtools python3
+sudo apt-get install -y clang libclang-dev cmake libbz2-dev liblzma-dev zlib1g-dev
 
-# Python helper deps (optional legacy/helper tooling only)
 # No Python is required for the mainline BAM / cool / mcool / hic runtime path.
-
 cargo build --release
 # binary at: target/release/cnunify
 ```

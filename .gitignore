@@ -19,3 +19,6 @@ grid_best.tsv
 hmm_grid.tsv
 final_benchmark_summary.tsv
 CNATrace/.http_cache/
+
+# release build artifacts
+dist/

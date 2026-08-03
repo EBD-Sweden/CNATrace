@@ -1,0 +1,63 @@
+name: release
+
+# Builds portable cnunify binaries and attaches them to the GitHub Release when a
+# version tag is pushed. install.sh downloads these assets. Optional — if you cut
+# releases from a VM instead, run scripts/build-release.sh and upload with:
+#   gh release create vX.Y.Z dist/cnunify-*.tar.gz dist/cnunify-*.sha256
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version tag to build (e.g. v0.6.6)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Debian bullseye = glibc 2.31, so the binary runs on old HPC distros too.
+    container: rust:1-bullseye
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build deps
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            clang libclang-dev libbz2-dev liblzma-dev zlib1g-dev curl
+          # HDF5 needs CMake >= 3.26; bullseye apt only has 3.18.
+          CMV=3.30.5
+          curl -fsSL "https://github.com/Kitware/CMake/releases/download/v${CMV}/cmake-${CMV}-linux-x86_64.tar.gz" | tar xz -C /opt
+          echo "/opt/cmake-${CMV}-linux-x86_64/bin" >> "$GITHUB_PATH"
+
+      - name: Resolve version
+        id: v
+        run: echo "version=${GITHUB_REF_NAME:-${{ github.event.inputs.version }}}" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: |
+          cargo build --release --locked
+          strip target/release/cnunify
+
+      - name: Package
+        run: |
+          ver="${{ steps.v.outputs.version }}"
+          name="cnunify-${ver}-x86_64-unknown-linux-gnu"
+          mkdir -p "dist/$name"
+          cp target/release/cnunify "dist/$name/"
+          cp README.md "dist/$name/" || true
+          tar -czf "dist/$name.tar.gz" -C "dist/$name" .
+          ( cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256" )
+          echo "glibc requirement:"; objdump -T target/release/cnunify | grep -oE 'GLIBC_[0-9.]+' | sort -V | tail -1
+
+      - name: Publish release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.v.outputs.version }}
+          files: |
+            dist/*.tar.gz
+            dist/*.sha256
