@@ -15,6 +15,7 @@ mod gc_correct;
 mod grid_search;
 mod hic;
 mod io;
+mod report;
 mod segment;
 mod summarize;
 
@@ -417,6 +418,18 @@ enum Commands {
         /// Minimum het SNPs in a segment before its BAF is judged. Default 10.
         #[arg(long, default_value = "10")]
         min_snps_per_segment: usize,
+    },
+
+    /// Generate a self-contained interactive HTML report from a cn_profile.tsv.
+    /// No Python or Plotly needed — reads the profile (and cn_bins.tsv /
+    /// run_summary.json if present alongside it) and writes one offline HTML file.
+    Report {
+        /// cn_profile.tsv produced by `cnunify run`.
+        #[arg(long)]
+        profile: String,
+        /// Output HTML path. Default: <dir>/<sample>.report.html next to the profile.
+        #[arg(long)]
+        output: Option<String>,
     },
 }
 
@@ -857,6 +870,12 @@ timepoints for CN inference and interpret results with caution."
                 eprintln!("      {:<16} {}", k, summary[&k]);
             }
             eprintln!("Done → {output}");
+        }
+
+        Commands::Report { profile, output } => {
+            ensure_file_exists(&profile, "--profile")?;
+            let out = report::generate(&profile, output.as_deref())?;
+            eprintln!("Report → {}", out.display());
         }
     }
 

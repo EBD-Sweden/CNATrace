@@ -181,15 +181,22 @@ Key flags: `--min-depth` (3), `--imbalance` (0.30), `--z-threshold` (3.0),
 
 ## HTML Report
 
-After a run, generate an interactive self-contained HTML report:
+After a run, generate an interactive self-contained HTML report — **built into the
+binary, no Python required**:
 
 ```bash
-python3 viewer/generate_report.py results/SAMPLE/SAMPLE.cn_profile.tsv results/SAMPLE/SAMPLE_report.html
+cnunify report --profile results/SAMPLE/SAMPLE.cn_profile.tsv
+# → results/SAMPLE/SAMPLE.report.html   (or pass --output <path>)
 ```
 
 If `SAMPLE.cn_bins.tsv` and `run_summary.json` exist alongside the profile, they are picked up automatically.
 
-The report is a single self-contained HTML file (~15 MB, Plotly bundled inline) that works offline in any browser.
+The report is a single self-contained HTML file (~100–200 kB) that works offline in any
+browser — a canvas genome plot with hover tooltips, the genome-coverage-by-CN-state bar,
+run metadata, and the reconstructed run command. No external requests, no Plotly, no Python.
+
+*(The older `python3 viewer/generate_report.py …` still exists but requires Python + Plotly;
+`cnunify report` supersedes it.)*
 
 ### What it shows
 
