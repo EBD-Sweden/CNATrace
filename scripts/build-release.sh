@@ -35,7 +35,10 @@ BUILD="$OUT/_build"               # separate target dir so we don't clobber ./ta
 mkdir -p "$OUT"
 
 echo "==> Building $NAME on $IMAGE (glibc 2.31)"
-docker run --rm -v "$ROOT:/src" -w /src "$IMAGE" sh -eu -c '
+# The container runs as root (needs it for apt); pass the host uid/gid so we can
+# hand the build outputs back afterwards instead of leaving root-owned files.
+docker run --rm -v "$ROOT:/src" -w /src \
+  -e HUID="$(id -u)" -e HGID="$(id -g)" "$IMAGE" sh -eu -c '
   apt-get update -qq
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
       clang libclang-dev libbz2-dev liblzma-dev zlib1g-dev curl >/dev/null
@@ -46,6 +49,7 @@ docker run --rm -v "$ROOT:/src" -w /src "$IMAGE" sh -eu -c '
   cmake --version | head -1
   cargo build --release --locked --target-dir /src/dist/_build
   strip /src/dist/_build/release/cnunify
+  chown -R "$HUID:$HGID" /src/dist    # so the host user owns the artifacts
 '
 
 bin="$BUILD/release/cnunify"
