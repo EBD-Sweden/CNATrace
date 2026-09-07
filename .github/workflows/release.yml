@@ -26,9 +26,14 @@ jobs:
 
       - name: Install build deps
         run: |
-          apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-            clang libclang-dev libbz2-dev liblzma-dev zlib1g-dev curl
+          set -eux
+          # bullseye is oldstable: its cached index can point at package versions
+          # the security mirror has already superseded (404 on fetch). Refresh with
+          # retries, and use --no-install-recommends so clang does not drag in the
+          # optional python3 chain that triggers those 404s.
+          for i in 1 2 3; do apt-get update && break || sleep 5; done
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            clang libclang-dev libbz2-dev liblzma-dev zlib1g-dev curl ca-certificates
           # HDF5 needs CMake >= 3.26; bullseye apt only has 3.18.
           CMV=3.30.5
           curl -fsSL "https://github.com/Kitware/CMake/releases/download/v${CMV}/cmake-${CMV}-linux-x86_64.tar.gz" | tar xz -C /opt
