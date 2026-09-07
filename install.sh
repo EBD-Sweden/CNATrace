@@ -107,12 +107,17 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"; rm -f "$rel_json"' EXIT INT TERM
 
 # Private-repo assets cannot be fetched from the browser download URL; they must
-# go through the API asset endpoint by numeric id. Pull the id out of the JSON:
-# each asset object carries "id": N ... "name": "<file>" before its nested
-# "uploader" object, so splitting on '{' isolates one asset per chunk.
+# go through the API asset endpoint by numeric id. Pull the id out of the JSON
+# without a JSON parser: strip all whitespace (asset filenames contain none) and
+# split on commas, so pretty-printed and compact API responses both reduce to
+# one "key":value per line. Within an asset object "id" precedes "name", and the
+# nested "uploader" id comes after it — so the last id seen before the matching
+# name is the asset's own id.
 asset_id_of() { # <json> <asset-name>
-  tr '{' '\n' < "$1" | grep "\"name\": *\"$2\"" \
-    | sed -n 's/.*"id": *\([0-9][0-9]*\).*/\1/p' | head -n1
+  tr -d '[:space:]' < "$1" | tr ',' '\n' | awk -v want="\"name\":\"$2\"" '
+    /^"id":[0-9]+$/ { id = substr($0, 6); next }
+    $0 == want      { print id; exit }
+  '
 }
 
 fetch_asset() { # <asset-name> <outfile>  → prefers the API when we have a token

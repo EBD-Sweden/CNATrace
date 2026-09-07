@@ -23,15 +23,32 @@ The codebase is currently being hardened for paper-quality reproducibility:
 
 ## Install
 
-The easy way — one self-contained binary, no build, no Python, no root:
+One self-contained binary, no build, no Python, no root.
+
+**This repository is private until the paper is published**, so the installer needs a
+GitHub token with `repo` scope (ask Hao for access):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/EBD-Sweden/CNATrace/main/install.sh | sh
+export GH_TOKEN=ghp_yourtoken
+curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+     https://raw.githubusercontent.com/EBD-Sweden/CNATrace/main/install.sh | sh
 ```
 
-This downloads a prebuilt `cnunify` to `~/.local/bin` (override with `CNATRACE_INSTALL_DIR`).
-Works on any modern Linux (glibc ≥ 2.31 — Ubuntu 20.04+, Debian 11+, RHEL/Rocky 9,
-most HPC clusters) and macOS. On HPC/older systems, use the container instead:
+With the GitHub CLI logged in (`gh auth login`) you can skip the token plumbing:
+
+```bash
+gh api -H 'Accept: application/vnd.github.raw' \
+  repos/EBD-Sweden/CNATrace/contents/install.sh | sh
+```
+
+Once the repo is public this becomes the plain one-liner, no token:
+`curl -fsSL https://raw.githubusercontent.com/EBD-Sweden/CNATrace/main/install.sh | sh`
+
+This downloads a prebuilt `cnunify` to `~/.local/bin` (override with `CNATRACE_INSTALL_DIR`)
+and verifies its SHA-256. **Prebuilt binaries are currently x86_64 Linux only**
+(glibc ≥ 2.30 — Ubuntu 20.04+, Debian 11+, RHEL/Rocky 9, most HPC clusters).
+On arm64 (Apple Silicon, Grace/GB10) build from source — see below. On HPC/older
+systems, use the container instead:
 
 ```bash
 # Docker
