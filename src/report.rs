@@ -391,6 +391,9 @@ pub fn generate(profile_path: &str, output: Option<&str>) -> Result<PathBuf> {
     if n_bins > 0 {
         push_row("Bins", &format!("{n_bins}"));
     }
+    // Which build wrote this report. Without it a report from another machine cannot
+    // be tied to a version, which is exactly what you need when results disagree.
+    push_row("cnunify version", env!("CARGO_PKG_VERSION"));
 
     let mut cmd_html = String::new();
     if summary.is_some() {
@@ -421,6 +424,13 @@ pub fn generate(profile_path: &str, output: Option<&str>) -> Result<PathBuf> {
         }
         if let Some(bs) = bin_size {
             parts.push(format!("  --bin-size {bs}"));
+        }
+        // --min-mapq changes the result materially (it decides which reads are
+        // counted at all), so a command that omits it does not reproduce the run.
+        if let Some(mq) = sget("min_mapq").and_then(|v| v.as_u64()) {
+            if mq > 0 {
+                parts.push(format!("  --min-mapq {mq}"));
+            }
         }
         if !method.is_empty() && method != "auto" && method != "none" {
             parts.push(format!("  --gc-method {method}"));
