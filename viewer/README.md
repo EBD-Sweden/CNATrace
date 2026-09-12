@@ -4,28 +4,67 @@ Two separate tools live here:
 
 | Tool | Entry point | Port | Purpose |
 |---|---|---|---|
-| **Per-sample HTML report** | `generate_report.py` | — | Self-contained interactive report for one sample |
+| **Per-sample HTML report** | `run_report.sh` → `generate_report.py` | — | Self-contained interactive report for one sample |
 | **Multi-sample viewer** | `server.py` + `index.html` | 8900 | Browse and compare all results in a run directory |
 
 ---
 
 ## Per-sample HTML report (`generate_report.py`)
 
+This is the **original Plotly report** — the renderer behind the validated reports on
+`seth` (e.g. `CD16_report.html`). It is the reference output: richer than the
+Plotly-free `cnunify report` built into the Rust binary, and the one to use when a
+report must match the existing figures.
+
+> **Plotly is pinned to 6.6.0** (`requirements.txt`), which bundles **plotly.js v3.4.0**.
+> That pair produced the validated reports. Floating the version ships a different
+> plotly.js and changes the rendering — don't.
+
 ### Usage
 
 ```bash
-python3 generate_report.py <cn_profile.tsv> [output.html]
+git clone https://github.com/EBD-Sweden/CNATrace.git
+cd CNATrace
+./viewer/run_report.sh <SAMPLE.cn_profile.tsv> [output.html]
+```
+
+`run_report.sh` needs only **python3 >= 3.9**. On first run it installs the pinned
+Plotly into `viewer/lib/` — a plain directory, no venv, no root, nothing system-wide.
+Re-runs reuse it. (Calling `generate_report.py` directly also works if plotly 6.6.0
+is already importable.)
+
+**Offline workstation?** Fetch the wheels on a connected machine and copy them over —
+they are pure-python, so `run_report.sh` unpacks them with the stdlib, no pip needed:
+
+```bash
+python3 -m pip download -r viewer/requirements.txt -d viewer/wheels
 ```
 
 Auto-discovers sibling files in the same directory:
-- `*.cn_bins.tsv` — bin-level scatter points (optional, falls back to segments)
+- `*.cn_bins.tsv` — bin-level scatter points (optional, falls back to segments).
+  Produced by `cnunify run --output-bins`.
 - `run_summary.json` — metadata (assay, reference, runtime, GC correction)
 
 ### Output
 
 A single self-contained HTML file (~15 MB). Plotly JS is bundled inline — no internet required.
 
+### Reading it: the flat line at log2 = -5
+
+Points on a flat line at **-5** are **no-coverage bins, not deletions** — that is the
+sentinel for a bin with no usable reads: assembly N-gaps (centromeres/telomeres),
+repeats where `--min-mapq` removed every read, and absent chromosomes. On `bicro-CD16`
+that is 7,669 of 109,032 plotted bins, 3,666 of them chrY (a chromosome that line does
+not carry). Unplaced scaffolds are not plotted, so a 1,283-segment profile draws 1,251.
+
+### Verifying a report is correct
+
+A correct `bicro-CD16` report contains **109,032 plotted bins, 7,669 at -5**, and
+reports **plotly.js v3.4.0**. The run behind it should use the validated parameters
+`--bin-size 25000 --min-mapq 20` (*not* the CLI defaults of 50 kb / MAPQ 0).
+
 ### Features
+
 
 | Feature | Notes |
 |---|---|

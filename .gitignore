@@ -22,3 +22,5 @@ CNATrace/.http_cache/
 
 # release build artifacts
 dist/
+viewer/lib/
+viewer/wheels/
