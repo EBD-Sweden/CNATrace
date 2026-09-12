@@ -186,10 +186,19 @@ pub fn generate(profile_path: &str, output: Option<&str>) -> Result<PathBuf> {
     }
     let genome_len = cum;
 
-    // y-range from bins + segments (exclude the -5 empty-bin sentinel).
+    // y-range from bins + segments. Bins with no usable coverage (assembly gaps,
+    // repeats filtered out by --min-mapq, an absent chrY) carry the -5.0 sentinel.
+    // They ARE plotted — as a floor line, matching the Plotly report — but they must
+    // not drive the range, so derive the range from real values and extend afterwards.
     let mut ys: Vec<f64> = Vec::new();
+    let mut has_sentinel = false;
     for b in &bins {
-        if b.log2_ratio > -5.0 && b.log2_ratio < 20.0 {
+        if !offset.contains_key(&norm_chrom(&b.chrom)) {
+            continue;
+        }
+        if b.log2_ratio <= -5.0 {
+            has_sentinel = true;
+        } else if b.log2_ratio < 20.0 {
             ys.push(b.log2_ratio);
         }
     }
@@ -210,6 +219,8 @@ pub fn generate(profile_path: &str, output: Option<&str>) -> Result<PathBuf> {
     } else {
         (y_min - 0.3).max(-5.0)
     };
+    // Leave headroom so the no-coverage floor line is visible instead of clipped.
+    let y_min = if has_sentinel { y_min.min(-5.2) } else { y_min };
 
     // ── coverage-by-CN-state (length-weighted % of reference) ──
     // buckets: 0 hom-del, 1 del, 2 chrX hemizygosity, 3 normal, 4 gain, 5 amp, 6 uncalled
@@ -268,7 +279,6 @@ pub fn generate(profile_path: &str, output: Option<&str>) -> Result<PathBuf> {
             let c = norm_chrom(&b.chrom);
             offset
                 .get(&c)
-                .filter(|_| b.log2_ratio > -5.0)
                 .map(|o| [(*o + (b.start + b.end) / 2) as f64, b.log2_ratio])
         })
         .collect();
