@@ -16,6 +16,7 @@ mod grid_search;
 mod hic;
 mod io;
 mod report;
+mod report_plotly;
 mod segment;
 mod summarize;
 
@@ -421,8 +422,12 @@ enum Commands {
     },
 
     /// Generate a self-contained interactive HTML report from a cn_profile.tsv.
-    /// No Python or Plotly needed — reads the profile (and cn_bins.tsv /
-    /// run_summary.json if present alongside it) and writes one offline HTML file.
+    /// Reads the profile (and cn_bins.tsv / run_summary.json if present alongside it)
+    /// and writes one self-contained offline HTML file.
+    ///
+    /// Uses the Plotly engine bundled inside this binary — the renderer behind every
+    /// validated report. It needs only python3 >= 3.9 on PATH; Plotly itself ships in
+    /// the binary, so there is nothing to install and no network access.
     Report {
         /// cn_profile.tsv produced by `cnunify run`.
         #[arg(long)]
@@ -430,6 +435,12 @@ enum Commands {
         /// Output HTML path. Default: <dir>/<sample>.report.html next to the profile.
         #[arg(long)]
         output: Option<String>,
+        /// Rendering engine. "plotly" (default) is the validated Python renderer.
+        /// "rust" is the Plotly-free fallback for machines with no python3 — it is
+        /// smaller but has fewer features, so prefer plotly when comparing to
+        /// existing reports.
+        #[arg(long, default_value = "plotly", value_parser = ["plotly", "rust"])]
+        engine: String,
     },
 }
 
@@ -872,9 +883,20 @@ timepoints for CN inference and interpret results with caution."
             eprintln!("Done → {output}");
         }
 
-        Commands::Report { profile, output } => {
+        Commands::Report {
+            profile,
+            output,
+            engine,
+        } => {
             ensure_file_exists(&profile, "--profile")?;
-            let out = report::generate(&profile, output.as_deref())?;
+            let out = if engine == "rust" {
+                report::generate(&profile, output.as_deref())?
+            } else {
+                report_plotly::generate(
+                    std::path::Path::new(&profile),
+                    output.as_deref().map(std::path::Path::new),
+                )?
+            };
             eprintln!("Report → {}", out.display());
         }
     }

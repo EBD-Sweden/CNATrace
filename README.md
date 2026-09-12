@@ -198,8 +198,7 @@ Key flags: `--min-depth` (3), `--imbalance` (0.30), `--z-threshold` (3.0),
 
 ## HTML Report
 
-After a run, generate an interactive self-contained HTML report — **built into the
-binary, no Python required**:
+After a run, generate an interactive self-contained HTML report:
 
 ```bash
 cnunify report --profile results/SAMPLE/SAMPLE.cn_profile.tsv
@@ -208,12 +207,22 @@ cnunify report --profile results/SAMPLE/SAMPLE.cn_profile.tsv
 
 If `SAMPLE.cn_bins.tsv` and `run_summary.json` exist alongside the profile, they are picked up automatically.
 
-The report is a single self-contained HTML file (~100–200 kB) that works offline in any
-browser — a canvas genome plot with hover tooltips, the genome-coverage-by-CN-state bar,
-run metadata, and the reconstructed run command. No external requests, no Plotly, no Python.
+**Engine.** `cnunify report` renders with **Plotly**, the renderer behind every validated
+report (WebGL bin + segment layers, legend toggles, 3x PNG export, CN distribution bar).
+Plotly 6.6.0 — which bundles plotly.js v3.4.0 — **ships inside the binary**; the only
+runtime requirement is `python3 >= 3.9` on PATH. Nothing is installed system-wide, no venv,
+no pip, no network. On first use it unpacks into `~/.cache/cnunify/` (about 2 s); later runs
+take ~1.8 s. Point `CNUNIFY_PYTHON` at a specific interpreter if needed.
 
-*(The older `python3 viewer/generate_report.py …` still exists but requires Python + Plotly;
-`cnunify report` supersedes it.)*
+The output is one self-contained HTML file (~15 MB, Plotly.js inlined) that works offline.
+
+For a machine with no `python3`, `--engine rust` renders a smaller (~100–200 kB) canvas
+report. It has fewer features, so prefer the default when comparing against existing
+reports.
+
+**Reading it:** points on a flat line at **log2 = -5** are **no-coverage bins, not
+deletions** — assembly N-gaps, repeats where `--min-mapq` removed every read, and absent
+chromosomes (on `bicro-CD16`, 7,669 of 109,032 bins, 3,666 of them chrY).
 
 ### What it shows
 
