@@ -73,7 +73,11 @@ impl GcMethod {
 /// Case-insensitive prefix matching for ChIP variants.
 pub fn auto_method_for_assay(assay: Option<&str>) -> GcMethod {
     match assay.map(str::to_ascii_lowercase).as_deref() {
-        Some("chip") | Some("chipseq") | Some("chip-seq") => GcMethod::Hmm,
+        // ChIP defaults to loess like most assays. It previously auto-selected
+        // hmm, which made a bare `--assay ChIP` run behave very differently from
+        // every manuscript ChIP result (all of which passed loess explicitly).
+        // hmm remains available via --gc-method hmm.
+        Some("chip") | Some("chipseq") | Some("chip-seq") => GcMethod::Loess,
         Some("cuttag") | Some("cut&tag") => GcMethod::Modal,
         Some("radicl") => GcMethod::Loess,
         Some("cutrun") | Some("cut&run") => GcMethod::None,
@@ -455,13 +459,19 @@ fn correct_hmm_p(bins: &[BinCount], n_states: usize, iters: usize, self_trans: f
     let mut hmm = GaussianHmm::new_with_trans(n_states, &obs_nz, self_trans);
     hmm.baum_welch(&obs_nz, iters);
     let path = hmm.viterbi(&log_depths);
+    // Every correct_*_p returns count / expected — the bin's own measurement
+    // divided by the modelled background. The HMM state mean is the *expected*
+    // depth, so divide by it. (Returning the state mean itself would discard the
+    // per-bin measurement and quantise every bin to one of `n_states` values,
+    // leaving cn_bins.tsv with no per-bin signal at all.)
+    // Empty bins return 0.0 so to_log2_ratios assigns them log2 = -5.
     bins.iter()
         .zip(&path)
         .map(|(b, &st)| {
             if b.count == 0 {
                 0.0
             } else {
-                hmm.mu[st].exp().max(1e-6)
+                b.count as f64 / hmm.mu[st].exp().max(1e-6)
             }
         })
         .collect()
@@ -1058,9 +1068,12 @@ fn correct_hmm(bins: &[BinCount]) -> Vec<f64> {
     hmm.baum_welch(&obs_nz, 20);
     let path = hmm.viterbi(&log_depths);
 
-    // Output: state mean depth (exp of log-depth mu) for each bin.
-    // This is the HMM-smoothed expected depth; to_log2_ratios normalises by
-    // genome median and converts to log2 ratio.
+    // The HMM state mean is the *expected* depth for the bin's state, so the
+    // correction is count / expected — matching every other correct_* method,
+    // which returns the bin's own measurement divided by its modelled
+    // background. Returning the state mean instead would quantise every bin to
+    // one of `n_states` values and wipe the per-bin signal out of cn_bins.tsv.
+    // to_log2_ratios then normalises by the genome median and takes log2.
     // Empty bins return 0.0 so to_log2_ratios assigns them log2 = -5.
     bins.iter()
         .zip(&path)
@@ -1068,7 +1081,7 @@ fn correct_hmm(bins: &[BinCount]) -> Vec<f64> {
             if b.count == 0 {
                 0.0
             } else {
-                hmm.mu[st].exp().max(1e-6)
+                b.count as f64 / hmm.mu[st].exp().max(1e-6)
             }
         })
         .collect()
@@ -1089,10 +1102,44 @@ mod tests {
 
     // ─── A1: assay-aware auto-method selection ───
     #[test]
-    fn auto_method_chip_picks_hmm() {
-        assert_eq!(auto_method_for_assay(Some("ChIP")), GcMethod::Hmm);
-        assert_eq!(auto_method_for_assay(Some("chip")), GcMethod::Hmm);
-        assert_eq!(auto_method_for_assay(Some("CHIP-seq")), GcMethod::Hmm);
+    fn auto_method_chip_picks_loess() {
+        // ChIP used to auto-select hmm, which diverged sharply from every
+        // manuscript ChIP run (all of which passed loess explicitly).
+        assert_eq!(auto_method_for_assay(Some("ChIP")), GcMethod::Loess);
+        assert_eq!(auto_method_for_assay(Some("chip")), GcMethod::Loess);
+        assert_eq!(auto_method_for_assay(Some("CHIP-seq")), GcMethod::Loess);
+    }
+
+    /// The HMM correction must divide the bin count by the state mean, not
+    /// replace it. Replacing collapsed every bin onto one of `n_states` values,
+    /// so cn_bins.tsv carried no per-bin signal and plots showed no data points.
+    #[test]
+    fn hmm_preserves_per_bin_variation() {
+        let mk = |c: u32, i: u64| BinCount {
+            chrom: "chr1".into(),
+            start: i * 100,
+            end: i * 100 + 100,
+            count: c as u64,
+            gc: 0.5,
+        };
+        // Two depth regimes, each with real bin-to-bin scatter.
+        let mut bins = Vec::new();
+        for i in 0..60u64 {
+            bins.push(mk(100 + (i % 7) as u32 * 3, i));
+        }
+        for i in 60..120u64 {
+            bins.push(mk(400 + (i % 5) as u32 * 9, i));
+        }
+        let out = correct_hmm(&bins);
+        let uniq = out
+            .iter()
+            .map(|v| format!("{v:.6}"))
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        assert!(
+            uniq > 10,
+            "hmm quantised the bins to {uniq} distinct values — per-bin signal lost"
+        );
     }
 
     #[test]
