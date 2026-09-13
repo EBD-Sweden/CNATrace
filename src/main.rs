@@ -170,10 +170,12 @@ enum Commands {
         #[arg(long)]
         reference: Option<String>,
         /// GC bias correction method: none | loess | modal | hmm | quantile | markov
-        /// If omitted, auto-selects based on --assay (see auto_method_for_assay).
-        /// Recommended: loess (WGS/ATAC/HiC), modal (CUTTAG/RADICL), hmm (ChIP),
-        /// none (CUTRUN/RNAseq). 'quantile' and 'markov' are experimental and not
-        /// recommended for production use.
+        /// If omitted, auto-selects based on --assay (see auto_method_for_assay):
+        /// loess (WGS/ATAC/HiC/ChIP/RADICL/GPSeq/CAGE), modal (CUTTAG),
+        /// none (CUTRUN/RNAseq). 'hmm' divides by a fitted HMM background and is
+        /// the most aggressive smoother — opt in only if loess leaves structure.
+        /// 'quantile' and 'markov' are experimental and not recommended for
+        /// production use.
         #[arg(long)]
         gc_method: Option<String>,
         /// Skip GC correction when GC–log(coverage) r² is below this threshold.
