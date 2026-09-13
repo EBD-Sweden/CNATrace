@@ -169,13 +169,11 @@ enum Commands {
         /// Optional reference label for manifest/summary metadata (e.g. hg38, mm10).
         #[arg(long)]
         reference: Option<String>,
-        /// GC bias correction method: none | loess | modal | hmm | quantile | markov
-        /// If omitted, auto-selects based on --assay (see auto_method_for_assay):
-        /// loess (WGS/ATAC/HiC/ChIP/RADICL/GPSeq/CAGE), modal (CUTTAG),
-        /// none (CUTRUN/RNAseq). 'hmm' divides by a fitted HMM background and is
-        /// the most aggressive smoother — opt in only if loess leaves structure.
-        /// 'quantile' and 'markov' are experimental and not recommended for
-        /// production use.
+        /// GC bias correction method: none | loess | modal | quantile | markov
+        /// If omitted, auto-selects based on --assay: loess
+        /// (WGS/ATAC/HiC/ChIP/RADICL/GPSeq/CAGE), modal (CUTTAG),
+        /// none (CUTRUN/RNAseq). 'quantile' and 'markov' are experimental.
+        /// For HMM, see --segmenter hmm — it is a segmenter, not a GC correction.
         #[arg(long)]
         gc_method: Option<String>,
         /// Skip GC correction when GC–log(coverage) r² is below this threshold.
@@ -215,6 +213,24 @@ enum Commands {
         /// Auto-selected per assay if omitted: WGS/HiC/RADICL → 5; CUTTAG → 6; ATAC/ChIP/CUTRUN → 8.
         #[arg(long)]
         min_bins: Option<usize>,
+        /// Segmentation algorithm: cbs (default) | hmm.
+        /// cbs recursively tests for the best split; hmm assigns every bin to one
+        /// of --hmm-states global levels with sticky transitions and merges runs.
+        /// Both run *after* GC correction — the HMM is a segmenter, not a
+        /// GC-correction method.
+        #[arg(long, default_value = "cbs", value_parser = ["cbs", "hmm"])]
+        segmenter: String,
+        /// Number of HMM levels (--segmenter hmm only).
+        #[arg(long, default_value = "6")]
+        hmm_states: usize,
+        /// HMM Baum-Welch iterations (--segmenter hmm only).
+        #[arg(long, default_value = "20")]
+        hmm_iters: usize,
+        /// HMM self-transition probability — higher = longer, smoother segments.
+        /// Saturates around 0.999, which is also where amplification amplitude is
+        /// best preserved (--segmenter hmm only).
+        #[arg(long, default_value = "0.999")]
+        hmm_self_trans: f64,
         /// Also write per-bin GC-corrected log2 ratios to
         /// <output-dir>/<sample_id>.cn_bins.tsv (sibling of cn_profile.tsv).
         /// The default cn_profile.tsv is segment-level only.
@@ -274,6 +290,20 @@ enum Commands {
         /// smaller than this are rejected. Default 5.
         #[arg(long, default_value = "5")]
         min_bins: usize,
+        /// Segmentation algorithm: cbs (default) | hmm.
+        #[arg(long, default_value = "cbs", value_parser = ["cbs", "hmm"])]
+        segmenter: String,
+        /// Number of HMM levels (--segmenter hmm only).
+        #[arg(long, default_value = "6")]
+        hmm_states: usize,
+        /// HMM Baum-Welch iterations (--segmenter hmm only).
+        #[arg(long, default_value = "20")]
+        hmm_iters: usize,
+        /// HMM self-transition probability — higher = longer, smoother segments.
+        /// Saturates around 0.999, which is also where amplification amplitude is
+        /// best preserved (--segmenter hmm only).
+        #[arg(long, default_value = "0.999")]
+        hmm_self_trans: f64,
     },
 
     /// Step 4 – assign discrete CN states to segments
@@ -470,6 +500,10 @@ fn main() -> Result<()> {
             peaks,
             t_threshold,
             min_bins,
+            segmenter,
+            hmm_states,
+            hmm_iters,
+            hmm_self_trans,
             output_bins,
         } => {
             ensure_positive_bin_size(bin_size)?;
@@ -627,9 +661,16 @@ timepoints for CN inference and interpret results with caution."
             let effective_method = gc_outcome.method_used.name().to_string();
             let stage_correct_s = stage_start.elapsed().as_secs_f64();
 
-            eprintln!("[3/4] CBS segmentation (t={t_threshold}, min_bins={min_bins})…");
             let stage_start = Instant::now();
-            let segments = segment::segment(&corrected, t_threshold, min_bins)?;
+            let segments = if segmenter == "hmm" {
+                eprintln!(
+                    "[3/4] HMM segmentation (states={hmm_states}, iters={hmm_iters}, self_trans={hmm_self_trans:.2})…"
+                );
+                segment::segment_hmm(&corrected, hmm_states, hmm_iters, hmm_self_trans)?
+            } else {
+                eprintln!("[3/4] CBS segmentation (t={t_threshold}, min_bins={min_bins})…");
+                segment::segment(&corrected, t_threshold, min_bins)?
+            };
             let stage_segment_s = stage_start.elapsed().as_secs_f64();
             eprintln!("      {} segments", segments.len());
 
@@ -751,9 +792,17 @@ timepoints for CN inference and interpret results with caution."
             output,
             t_threshold,
             min_bins,
+            segmenter,
+            hmm_states,
+            hmm_iters,
+            hmm_self_trans,
         } => {
             let bins = io::read_corrected(&corrected)?;
-            let segments = segment::segment(&bins, t_threshold, min_bins)?;
+            let segments = if segmenter == "hmm" {
+                segment::segment_hmm(&bins, hmm_states, hmm_iters, hmm_self_trans)?
+            } else {
+                segment::segment(&bins, t_threshold, min_bins)?
+            };
             eprintln!("{} segments", segments.len());
             io::write_segments(&output, &segments)?;
             eprintln!("→ {output}");

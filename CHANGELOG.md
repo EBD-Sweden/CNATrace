@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.6.8 — 2026-09-13
+
+**`hmm` removed from `--gc-method`; re-homed as `--segmenter hmm`.** It was never a
+GC correction: it normalised each bin by its own fitted *depth state*, and a run of
+elevated depth is exactly what an amplification looks like — so it regressed out the
+signal it was meant to preserve. Measured on a test ChIP sample, only **8%** of the
+chr5/chr15 amplitude survived. Unlike loess and modal it was never even passed the
+GC vector.
+
+The model itself is sound, just mis-staged: in the standard pipeline an HMM is the
+*segmenter*, after GC correction. It now lives there:
+
+```bash
+cnunify run --gc-method loess --segmenter hmm ...
+cnunify segment --corrected bins.tsv --segmenter hmm ...
+```
+
+Knobs: `--hmm-states` (6), `--hmm-iters` (20), `--hmm-self-trans` (0.999 — saturates
+there, and that is also where amplitude is best preserved). In its proper home it
+retains **~93%** of the CBS amplification amplitude (1 413 segments vs CBS's 346 on
+the same sample — more granular, not signal-destroying).
+
+`--gc-method hmm` now fails with a message pointing at `--segmenter hmm`, rather
+than silently producing a flat profile. The enum variant is retained internally so
+`benchmark` / `grid-search` can still evaluate it against the other methods.
+
+**Also:** the Plotly report engine now installs atomically (staging directory +
+rename), so concurrent `cnunify report` calls on a cold cache cannot interleave
+writes — this matters for parallel batch runs.
+
 ## v0.6.7 — 2026-09-13
 
 **Fixed: `hmm` GC correction destroyed per-bin signal.** `correct_hmm` returned the

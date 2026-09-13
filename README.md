@@ -152,26 +152,52 @@ chr1   34000000   35500000   -0.980      1
 
 ## GC correction methods
 
-`--gc-method` selects how coverage is normalised before segmentation. Omit it and
-cnunify auto-selects per `--assay`:
+`--gc-method` normalises coverage before segmentation. Omit it and cnunify
+auto-selects per `--assay`:
 
-| assay | auto-selected | why |
+| method | what it models | notes |
 |---|---|---|
-| WGS, ATAC, HiC, CAGE, GPSeq, RADICL, **ChIP** | `loess` | local regression of coverage on GC — the general-purpose choice |
-| CUT&TAG | `modal` | modal normalisation suits sharply enriched signal |
-| CUT&RUN, RNA-seq | `none` | coverage is driven by enrichment/expression, not GC |
+| `loess` | local regression of count on **GC content** | the default for WGS, ATAC, Hi-C, ChIP, RADICL, GPSeq, CAGE |
+| `modal` | kernel **mode** of counts per GC band | default for CUT&TAG; the mode resists amplified outliers that would drag a mean |
+| `none` | nothing — raw counts | default for CUT&RUN and RNA-seq, where coverage is driven by enrichment/expression rather than GC |
+| `quantile` | quantile-normalises each GC bucket to the genome-wide distribution | experimental |
+| `markov` | expected count from a k-mer **sequence** model (richer than GC%) | experimental |
 
-Every method returns the bin's own count divided by its modelled background, so
-**per-bin resolution is preserved** — `cn_bins.tsv` always carries real per-bin
-signal. `hmm` (opt-in via `--gc-method hmm`) fits a Gaussian HMM to log-depth and
-divides by the state mean; it is the most aggressive smoother of the background
-and will report fewer segments.
+Every method divides the bin's own count by a modelled background, so **per-bin
+resolution is preserved**: `cn_bins.tsv` always carries real per-bin signal.
 
-> **Changed in v0.6.7.** ChIP previously auto-selected `hmm`, and `hmm` returned the
-> HMM *state mean* in place of the bin's own value — quantising every bin onto a
-> handful of levels, so `cn_bins.tsv` held no per-bin signal and plots showed no data
-> points. Both are fixed. If you are comparing against results produced before
-> v0.6.7 with `hmm`, they will differ; see `--gc-method` and pin explicitly.
+For WGS, correction is skipped automatically when the GC–coverage r² is below
+`--gc-bias-threshold` (default 0.3), because correcting an absent bias only adds
+noise. The run summary records this as `method_used: none` with
+`gc_skipped_due_to_weak_bias: true`.
+
+> **`hmm` is not a GC-correction method** and was removed from `--gc-method` in
+> v0.6.8. It normalised each bin by its own fitted *depth state* — and since a run
+> of elevated depth is exactly what an amplification looks like, it removed the
+> copy-number signal it was supposed to preserve (~8% of the chr5/chr15 amplitude
+> survived on a test ChIP sample). The model is useful, but as a **segmenter**:
+> see `--segmenter hmm` below.
+
+## Segmentation
+
+`--segmenter` chooses how corrected bins are grouped into segments. Both run
+*after* GC correction.
+
+| | `cbs` (default) | `hmm` |
+|---|---|---|
+| method | recursively tests for the single best split (circular binary segmentation) | assigns every bin to one of `--hmm-states` global levels with sticky transitions, then merges runs |
+| levels | decided locally per split | shared genome-wide, so the same log2 level is labelled consistently |
+| knobs | `--t-threshold`, `--min-bins` | `--hmm-states` (6), `--hmm-iters` (20), `--hmm-self-trans` (0.999) |
+| behaviour | conservative — fewer, longer segments | more granular; raise `--hmm-self-trans` for longer segments (it saturates near 0.999) |
+
+On a test ChIP sample: CBS 346 segments, HMM 1 413. Both retain the amplification
+(HMM ~93% of the CBS amplitude); they differ in granularity, not in whether the
+signal survives.
+
+```bash
+cnunify run --bam sample.bam --fasta mm10.fa --assay ChIP \
+  --gc-method loess --segmenter hmm --output-dir results/sample
+```
 
 ## CN state thresholds (CNVkit defaults)
 

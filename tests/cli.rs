@@ -170,7 +170,7 @@ fn run_cool_output_dir_writes_contract_files() {
         "--bin-size",
         "50",
         "--gc-method",
-        "hmm",
+        "none",
         "--sample-id",
         "test_cool",
         "--assay",
@@ -214,7 +214,7 @@ fn run_hic_output_dir_writes_contract_files() {
         "--bin-size",
         "60",
         "--gc-method",
-        "hmm",
+        "none",
         "--sample-id",
         "test_hic",
         "--assay",
@@ -470,4 +470,31 @@ fn build_minimal_hic_file() -> NamedTempFile {
     file.write_all(&bytes).unwrap();
     file.flush().unwrap();
     file
+}
+
+/// hmm was removed from --gc-method: it normalises each bin by its own fitted
+/// depth state, which removes the copy-number signal. It lives at --segmenter hmm.
+#[test]
+fn run_rejects_hmm_as_a_gc_method() {
+    let dir = tempdir().unwrap();
+    let fake_bam = dir.path().join("test.bam");
+    fs::write(&fake_bam, b"fake").unwrap();
+    let fasta = dir.path().join("ref.fa");
+    fs::write(&fasta, b">chr1\nACGT\n").unwrap();
+
+    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    cmd.args([
+        "run",
+        "--bam",
+        fake_bam.to_str().unwrap(),
+        "--fasta",
+        fasta.to_str().unwrap(),
+        "--gc-method",
+        "hmm",
+        "--output",
+        dir.path().join("out.tsv").to_str().unwrap(),
+    ]);
+    cmd.assert()
+        .failure()
+        .stderr(predicate::str::contains("--segmenter hmm"));
 }

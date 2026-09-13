@@ -6,7 +6,7 @@
 ///   quantile    GC-bin quantile normalisation  (non-parametric, robust)
 ///   modal       Modal regression per GC bin     (QDNAseq-style)
 ///   markov      k-mer Markov sequence model     (context-aware, novel)
-///   hmm         Gaussian HMM (Baum-Welch + Viterbi)
+///   (hmm was removed from this stage — it is a segmenter, see segment::segment_hmm)
 ///
 /// All methods produce the same output: log2 ratio per bin vs genome median.
 use anyhow::{bail, Result};
@@ -38,9 +38,20 @@ impl GcMethod {
             "quantile" => Ok(Self::Quantile),
             "modal" => Ok(Self::Modal),
             "markov" => Ok(Self::Markov),
-            "hmm" => Ok(Self::Hmm),
+            // Deliberately not selectable. hmm normalises each bin by its own
+            // fitted depth state, and a run of elevated depth *is* an
+            // amplification — so it removes the copy-number signal it is meant to
+            // preserve (~8% retained on a test ChIP sample). The model is useful,
+            // but as a segmenter: see --segmenter hmm. The variant is retained for
+            // the benchmark/grid-search tools, which construct it directly to
+            // evaluate methods against each other.
+            "hmm" => bail!(
+                "'hmm' is not a GC-correction method: it normalises each bin by its own \
+fitted depth state, which removes most copy-number signal. For HMM segmentation use \
+`--gc-method loess --segmenter hmm` instead."
+            ),
             other => bail!(
-                "Unknown GC correction method '{}'. Options: none, loess, quantile, modal, markov, hmm",
+                "Unknown GC correction method '{}'. Options: none, loess, quantile, modal, markov",
                 other
             ),
         }
@@ -905,7 +916,7 @@ fn correct_markov(bins: &[BinCount], seqs: &HashMap<String, Vec<u8>>) -> Vec<f64
 // Method 5 – Gaussian HMM (Baum-Welch EM + Viterbi)
 // ─────────────────────────────────────────────────────────────────────────────
 
-struct GaussianHmm {
+pub(crate) struct GaussianHmm {
     n: usize,
     pi: Vec<f64>,
     trans: Vec<Vec<f64>>,
@@ -918,7 +929,7 @@ impl GaussianHmm {
         Self::new_with_trans(n_states, obs, 0.90)
     }
 
-    fn new_with_trans(n_states: usize, obs: &[f64], self_trans: f64) -> Self {
+    pub(crate) fn new_with_trans(n_states: usize, obs: &[f64], self_trans: f64) -> Self {
         let lo = obs.iter().cloned().fold(f64::INFINITY, f64::min);
         let hi = obs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
         let step = (hi - lo) / (n_states as f64 + 1.0);
@@ -949,7 +960,7 @@ impl GaussianHmm {
         ((-0.5 * z * z).exp() / (sig * std::f64::consts::TAU.sqrt())).max(1e-300)
     }
 
-    fn baum_welch(&mut self, obs: &[f64], iters: usize) {
+    pub(crate) fn baum_welch(&mut self, obs: &[f64], iters: usize) {
         let (t, s) = (obs.len(), self.n);
         for _ in 0..iters {
             // Forward (log-space)
@@ -1015,7 +1026,7 @@ impl GaussianHmm {
         }
     }
 
-    fn viterbi(&self, obs: &[f64]) -> Vec<usize> {
+    pub(crate) fn viterbi(&self, obs: &[f64]) -> Vec<usize> {
         let (t, s) = (obs.len(), self.n);
         let mut dp = vec![vec![f64::NEG_INFINITY; s]; t];
         let mut ptr = vec![vec![0usize; s]; t];
