@@ -150,6 +150,29 @@ chr1   12500000   34000000   0.550       3
 chr1   34000000   35500000   -0.980      1
 ```
 
+## GC correction methods
+
+`--gc-method` selects how coverage is normalised before segmentation. Omit it and
+cnunify auto-selects per `--assay`:
+
+| assay | auto-selected | why |
+|---|---|---|
+| WGS, ATAC, HiC, CAGE, GPSeq, RADICL, **ChIP** | `loess` | local regression of coverage on GC — the general-purpose choice |
+| CUT&TAG | `modal` | modal normalisation suits sharply enriched signal |
+| CUT&RUN, RNA-seq | `none` | coverage is driven by enrichment/expression, not GC |
+
+Every method returns the bin's own count divided by its modelled background, so
+**per-bin resolution is preserved** — `cn_bins.tsv` always carries real per-bin
+signal. `hmm` (opt-in via `--gc-method hmm`) fits a Gaussian HMM to log-depth and
+divides by the state mean; it is the most aggressive smoother of the background
+and will report fewer segments.
+
+> **Changed in v0.6.7.** ChIP previously auto-selected `hmm`, and `hmm` returned the
+> HMM *state mean* in place of the bin's own value — quantising every bin onto a
+> handful of levels, so `cn_bins.tsv` held no per-bin signal and plots showed no data
+> points. Both are fixed. If you are comparing against results produced before
+> v0.6.7 with `hmm`, they will differ; see `--gc-method` and pin explicitly.
+
 ## CN state thresholds (CNVkit defaults)
 
 | log2 ratio | CN state |
