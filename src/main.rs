@@ -23,16 +23,22 @@ mod summarize;
 use gc_correct::GcMethod;
 use io::RunSummary;
 
-/// B1: auto-select CBS t-threshold and min_bins per assay.
-/// WGS/HiC/RADICL: tight (3.0, 5) — high depth, fine segments wanted.
-/// CUTTAG: intermediate (3.5, 6) — moderate enrichment noise.
-/// ATAC/ChIP/CUTRUN: loose (4.0, 8) — sparse signal, avoid over-segmentation.
-fn auto_cbs_for_assay(assay: Option<&str>) -> (f64, usize) {
-    match assay.map(|s| s.to_ascii_uppercase()).as_deref() {
-        Some("ATAC") | Some("CHIP") | Some("CUTRUN") => (4.0, 8),
-        Some("CUTTAG") => (3.5, 6),
-        _ => (3.0, 5),
-    }
+/// CBS defaults: (t_threshold, min_bins) = (3.0, 5) for every assay.
+///
+/// v0.6.5 made these assay-specific — ATAC/ChIP/CUTRUN (4.0, 8), CUTTAG (3.5, 6) —
+/// on the B1 ablation. Revisited in v0.6.8 against the noise floor: six ATAC
+/// replicates run with identical parameters span r = 0.777–0.821 (SD 0.016), while
+/// the ablation's gains were Δr = +0.022 (ATAC), +0.029 (CUTRUN), +0.005 (CUTTAG),
+/// each from a single sample. So the accuracy gain sits inside replicate variance,
+/// while the cost was a 2.4–2.7x change in segment count that silently broke
+/// reproduction of every published ATAC/ChIP/CUT&* result.
+///
+/// RMSE did improve more consistently (−0.054 to −0.097), so the stricter values
+/// are a reasonable choice for suppressing spurious breakpoints on sparse assays —
+/// they are just not a measurable accuracy win, and not worth making the default.
+/// Pass --t-threshold 4.0 --min-bins 8 explicitly to get the old v0.6.5 behaviour.
+fn auto_cbs_for_assay(_assay: Option<&str>) -> (f64, usize) {
+    (3.0, 5)
 }
 
 fn ensure_positive_bin_size(bin_size: u64) -> Result<()> {
@@ -205,12 +211,14 @@ enum Commands {
         /// IP-based assays (CUT&Tag, CUT&RUN, ChIP). Requires --fasta.
         #[arg(long)]
         peaks: Option<String>,
-        /// B1: CBS t-statistic threshold for splitting segments. Auto-selected per
-        /// assay if omitted: WGS/HiC/RADICL → 3.0; CUTTAG → 3.5; ATAC/ChIP/CUTRUN → 4.0.
+        /// CBS t-statistic threshold for splitting segments. Default 3.0 for every
+        /// assay. For sparse enrichment assays (ATAC/ChIP/CUT&*) 4.0 with
+        /// --min-bins 8 yields fewer spurious breakpoints, at no measurable
+        /// accuracy cost — opt in explicitly if you want that.
         #[arg(long)]
         t_threshold: Option<f64>,
-        /// B1: minimum bins per segment; splits creating smaller segments are rejected.
-        /// Auto-selected per assay if omitted: WGS/HiC/RADICL → 5; CUTTAG → 6; ATAC/ChIP/CUTRUN → 8.
+        /// Minimum bins per segment; splits creating smaller segments are rejected.
+        /// Default 5 for every assay. See --t-threshold for the sparse-assay note.
         #[arg(long)]
         min_bins: Option<usize>,
         /// Segmentation algorithm: cbs (default) | hmm.

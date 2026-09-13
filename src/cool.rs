@@ -7,7 +7,24 @@ use crate::io::BinCount;
 pub fn read_cool_counts(path: &str, target_bin_size: u64) -> Result<Vec<BinCount>> {
     anyhow::ensure!(target_bin_size > 0, "bin_size must be > 0");
 
-    let file = File::open(path).with_context(|| format!("failed to open cooler file: {path}"))?;
+    // HDF5 takes an advisory lock on open. That fails on most NFS/Lustre mounts,
+    // and whenever another process still holds the file — a read-only reader has
+    // no need for it, so retry without locking rather than making the user guess.
+    let file = match File::open(path) {
+        Ok(f) => f,
+        Err(e) if format!("{e}").contains("unable to lock file") => {
+            std::env::set_var("HDF5_USE_FILE_LOCKING", "FALSE");
+            File::open(path).with_context(|| {
+                format!(
+                    "failed to open cooler file even with HDF5 file locking disabled: {path}. \
+If this lives on NFS/Lustre, export HDF5_USE_FILE_LOCKING=FALSE before running."
+                )
+            })?
+        }
+        Err(e) => {
+            return Err(e).with_context(|| format!("failed to open cooler file: {path}"));
+        }
+    };
     if file.link_exists("chroms") && file.link_exists("bins") && file.link_exists("pixels") {
         read_cool_group_counts(&file)
     } else if file.link_exists("resolutions") {

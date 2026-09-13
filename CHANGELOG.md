@@ -26,6 +26,30 @@ the same sample — more granular, not signal-destroying).
 than silently producing a flat profile. The enum variant is retained internally so
 `benchmark` / `grid-search` can still evaluate it against the other methods.
 
+**CBS defaults return to a universal `t=3.0, min_bins=5`.** v0.6.5 made them
+assay-specific (ATAC/ChIP/CUTRUN 4.0/8, CUTTAG 3.5/6) on the B1 ablation. Re-examined
+against the noise floor: six ATAC replicates run with *identical* parameters span
+r = 0.777–0.821 (SD 0.016), while the ablation's gains were Δr = +0.022 (ATAC), +0.029
+(CUTRUN), +0.005 (CUTTAG), each from a single sample. The accuracy gain sits inside
+replicate variance, while the cost was a 2.4–2.7× change in segment count that silently
+broke reproduction of every published ATAC/ChIP/CUT&* result. ChIP was never even
+measured — it inherited 4.0/8 by analogy.
+
+RMSE did improve more consistently (−0.054 to −0.097), so the stricter values remain a
+reasonable *opt-in* for suppressing spurious breakpoints on sparse assays: pass
+`--t-threshold 4.0 --min-bins 8`. They are just not a measurable accuracy win, and not
+worth being the default.
+
+*Effect:* a bare `--assay ChIP` run now reproduces the manuscript ChIP profile
+**byte-identically** (843 segments), with no flags to remember.
+
+**Fixed: `.cool` files could not be opened when HDF5's advisory lock was unavailable.**
+`H5Fopen` failed with `unable to lock file, errno = 11` whenever another process held the
+file, and on most NFS/Lustre mounts. A read-only reader does not need the lock, so it now
+retries with locking disabled and, if that still fails, says so and names the env var.
+(Found via an intermittent test failure — ~1 run in 4 — that turned out to be the same
+defect users would hit on shared storage.)
+
 **Also:** the Plotly report engine now installs atomically (staging directory +
 rename), so concurrent `cnunify report` calls on a cold cache cannot interleave
 writes — this matters for parallel batch runs.

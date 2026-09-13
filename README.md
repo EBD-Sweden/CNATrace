@@ -187,7 +187,7 @@ noise. The run summary records this as `method_used: none` with
 |---|---|---|
 | method | recursively tests for the single best split (circular binary segmentation) | assigns every bin to one of `--hmm-states` global levels with sticky transitions, then merges runs |
 | levels | decided locally per split | shared genome-wide, so the same log2 level is labelled consistently |
-| knobs | `--t-threshold`, `--min-bins` | `--hmm-states` (6), `--hmm-iters` (20), `--hmm-self-trans` (0.999) |
+| knobs | `--t-threshold` (3.0), `--min-bins` (5) — same for every assay | `--hmm-states` (6), `--hmm-iters` (20), `--hmm-self-trans` (0.999) |
 | behaviour | conservative — fewer, longer segments | more granular; raise `--hmm-self-trans` for longer segments (it saturates near 0.999) |
 
 On a test ChIP sample: CBS 346 segments, HMM 1 413. Both retain the amplification
