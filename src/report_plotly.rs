@@ -86,12 +86,26 @@ fn ensure_engine(py: &str) -> Result<PathBuf> {
     let script = dir.join("generate_report.py");
     let stamp = dir.join(".complete");
 
+    let _ = (&lib, &script);
     if stamp.exists() && script.exists() {
         return Ok(dir);
     }
 
-    std::fs::create_dir_all(&lib)
-        .with_context(|| format!("creating report engine dir {}", lib.display()))?;
+    // Unpack into a private staging directory and rename it into place, so
+    // concurrent cnunify processes cannot interleave writes into a shared tree
+    // and leave a half-written engine behind. Batch runs do hit this: a parallel
+    // sweep starts many `report` calls at once against a cold cache.
+    let parent = dir.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent)
+        .with_context(|| format!("creating {}", parent.display()))?;
+    let staging = parent.join(format!(
+        ".staging-{PLOTLY_VERSION}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&staging);
+    let stage_lib = staging.join("lib");
+    std::fs::create_dir_all(&stage_lib)
+        .with_context(|| format!("creating report engine dir {}", stage_lib.display()))?;
 
     eprintln!(
         "      Unpacking bundled Plotly {PLOTLY_VERSION} → {} (first run)",
@@ -99,11 +113,10 @@ fn ensure_engine(py: &str) -> Result<PathBuf> {
     );
 
     // Wheels are zips; let Python unpack them so we need no zip crate and no pip.
-    let wheel_dir = dir.join("wheels");
+    let wheel_dir = staging.join("wheels");
     std::fs::create_dir_all(&wheel_dir)?;
     for (name, bytes) in WHEELS {
-        std::fs::write(wheel_dir.join(name), bytes)
-            .with_context(|| format!("writing {name}"))?;
+        std::fs::write(wheel_dir.join(name), bytes).with_context(|| format!("writing {name}"))?;
     }
     let unpack = r#"
 import sys, zipfile, pathlib
@@ -116,17 +129,34 @@ for whl in sorted(src.glob("*.whl")):
         .arg("-c")
         .arg(unpack)
         .arg(&wheel_dir)
-        .arg(&lib)
+        .arg(&stage_lib)
         .status()
         .context("running python to unpack the bundled Plotly wheels")?;
     if !st.success() {
-        bail!("failed to unpack the bundled Plotly wheels into {}", lib.display());
+        let _ = std::fs::remove_dir_all(&staging);
+        bail!(
+            "failed to unpack the bundled Plotly wheels into {}",
+            stage_lib.display()
+        );
     }
     let _ = std::fs::remove_dir_all(&wheel_dir);
 
-    std::fs::write(&script, SCRIPT)
-        .with_context(|| format!("writing {}", script.display()))?;
-    std::fs::write(&stamp, PLOTLY_VERSION)?;
+    std::fs::write(staging.join("generate_report.py"), SCRIPT)
+        .with_context(|| format!("writing {}", staging.join("generate_report.py").display()))?;
+    std::fs::write(staging.join(".complete"), PLOTLY_VERSION)?;
+
+    // Atomic publish. If another process won the race the destination already
+    // exists — its copy is equally valid, so drop ours and use theirs.
+    match std::fs::rename(&staging, &dir) {
+        Ok(()) => {}
+        Err(_) if dir.join(".complete").exists() => {
+            let _ = std::fs::remove_dir_all(&staging);
+        }
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e).with_context(|| format!("installing report engine to {}", dir.display()));
+        }
+    }
     Ok(dir)
 }
 
