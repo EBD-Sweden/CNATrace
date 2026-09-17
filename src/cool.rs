@@ -10,21 +10,19 @@ pub fn read_cool_counts(path: &str, target_bin_size: u64) -> Result<Vec<BinCount
     // HDF5 takes an advisory lock on open. That fails on most NFS/Lustre mounts,
     // and whenever another process still holds the file — a read-only reader has
     // no need for it, so retry without locking rather than making the user guess.
-    let file = match File::open(path) {
-        Ok(f) => f,
-        Err(e) if format!("{e}").contains("unable to lock file") => {
-            std::env::set_var("HDF5_USE_FILE_LOCKING", "FALSE");
-            File::open(path).with_context(|| {
-                format!(
-                    "failed to open cooler file even with HDF5 file locking disabled: {path}. \
-If this lives on NFS/Lustre, export HDF5_USE_FILE_LOCKING=FALSE before running."
-                )
-            })?
-        }
-        Err(e) => {
-            return Err(e).with_context(|| format!("failed to open cooler file: {path}"));
-        }
-    };
+    // Locking is already disabled process-wide in main(), before HDF5 can
+    // initialise — the only point at which HDF5 reads HDF5_USE_FILE_LOCKING. This
+    // used to retry here with set_var, which could never work: by the time any
+    // .cool has been opened the library is long initialised, so the retry was a
+    // no-op dressed up as a fallback, and the failure it claimed to handle stayed
+    // ~1-in-3 under parallel access.
+    let file = File::open(path).with_context(|| {
+        format!(
+            "failed to open cooler file: {path}. \
+If this is a locking error on NFS/Lustre, try HDF5_USE_FILE_LOCKING=FALSE (cnunify \
+sets that itself unless you have set it to something else)."
+        )
+    })?;
     if file.link_exists("chroms") && file.link_exists("bins") && file.link_exists("pixels") {
         read_cool_group_counts(&file)
     } else if file.link_exists("resolutions") {

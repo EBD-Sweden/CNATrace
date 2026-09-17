@@ -386,8 +386,18 @@ fn build_minimal_cool_file(as_mcool: bool) -> NamedTempFile {
         .create("count")
         .unwrap();
 
-    // Release HDF5's advisory lock before the spawned cnunify opens this file;
-    // otherwise H5Fopen intermittently fails with 'unable to lock file'.
+    // Close cleanly before the spawned cnunify opens this file. Closing the File
+    // alone does not do it: HDF5 keeps a file open until every object inside it is
+    // released, so these group handles have to go first.
+    //
+    // Not what fixed the intermittent 'unable to lock file' failure — disabling
+    // locking before HDF5 initialises, in main(), did (measured: 8/8 clean with
+    // this hunk reverted). Kept because closing a file with live child handles is
+    // wrong regardless.
+    drop(pixels);
+    drop(bins);
+    drop(chroms);
+    drop(group);
     h5.close().unwrap();
     file
 }

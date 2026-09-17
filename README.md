@@ -288,11 +288,24 @@ runtime requirement is `python3 >= 3.9` on PATH. Nothing is installed system-wid
 no pip, no network. On first use it unpacks into the cache directory (about 2 s); later runs
 take ~1.8 s. Point `CNUNIFY_PYTHON` at a specific interpreter if needed.
 
-The output is one self-contained HTML file (~15 MB, Plotly.js inlined) that works offline.
+The output is one self-contained HTML file (~15 MB for a 25 kb WGS profile, Plotly.js
+inlined) that works offline. See `--plotlyjs directory` above to share one copy of
+plotly.js across a directory of reports.
 
-For a machine with no `python3`, `--engine rust` renders a smaller (~100–200 kB) canvas
-report. It has fewer features, so prefer the default when comparing against existing
-reports.
+For a machine with no `python3`, `--engine rust` renders a canvas report. It has fewer
+features — a static plot, so no zoom, hover, legend toggles or PNG export — so prefer the
+default when comparing against existing reports. The CN numbers are identical.
+
+Size is driven by the per-bin data, not the engine; Plotly adds a fixed ~4.7 MB for
+plotly.js on top:
+
+| profile | `--engine rust` | default (Plotly) |
+|---|---|---|
+| 105 segments, no `cn_bins.tsv` | 17 kB | 4.8 MB |
+| 109,268 bins / 1,283 segments (25 kb WGS) | 3.7 MB | 14.4 MB |
+
+(An earlier version of this section claimed ~100–200 kB for the canvas report; that holds
+only for a profile with no bin-level data.)
 
 **Reading it:** points on a flat line at **log2 = -5** are **no-coverage bins, not
 deletions** — assembly N-gaps, repeats where `--min-mapq` removed every read, and absent

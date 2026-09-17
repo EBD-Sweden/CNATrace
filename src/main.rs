@@ -546,6 +546,16 @@ enum Commands {
 }
 
 fn main() -> Result<()> {
+    // Disable HDF5's advisory file locking before anything can initialise the
+    // library. HDF5 reads this variable once, at library init, so setting it later
+    // — as cool.rs did on its retry path — is a no-op, which is why the retry
+    // never actually helped. cnunify only ever *reads* .cool/.mcool files, so the
+    // lock buys nothing and costs real failures: a reader hits EAGAIN whenever
+    // another process still has the file open, and on NFS/Lustre locking may be
+    // unavailable entirely. An explicit setting from the user still wins.
+    if std::env::var_os("HDF5_USE_FILE_LOCKING").is_none() {
+        std::env::set_var("HDF5_USE_FILE_LOCKING", "FALSE");
+    }
     env_logger::init();
     let cli = Cli::parse();
 

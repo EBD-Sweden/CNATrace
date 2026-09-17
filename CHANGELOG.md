@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased (v0.7.1)
+
+**`--engine rust` no longer guesses the genome either.** v0.7.0 fixed this for the
+default Plotly engine and missed the canvas one: given a mm10 profile with no
+`run_summary.json`, `cnunify report --engine rust` still fell back to human chromosome
+sizes and reported CN=2 as 48.26% instead of 54.68%, and it silently ignored `--genome`.
+Both engines now share one contract — `--genome` wins, else the summary's `reference`,
+else stop.
+
+**Fixed the intermittent `H5Fopen(): unable to lock file` on `.cool`/`.mcool` inputs.**
+HDF5 reads `HDF5_USE_FILE_LOCKING` once, when the library initialises, so `cool.rs`
+setting it on a retry *after* a failed open could never take effect — the "fallback" was
+a no-op and the failure stayed roughly 1 run in 3 under parallel access. cnunify now
+disables locking at process start, before HDF5 can initialise (it only ever reads these
+files), and an explicit setting from the user still wins. Measured: 8/8 clean suite runs
+with the test-side change reverted, so this is what fixes it. The dead retry is gone.
+
+**README report sizes corrected.** The canvas report was documented as ~100–200 kB; that
+only holds with no bin-level data. Measured: 17 kB / 4.8 MB for a 105-segment profile,
+3.7 MB / 14.4 MB for a 109,268-bin 25 kb WGS profile (rust / Plotly).
+
+
 ## v0.7.0 — 2026-09-17
 
 **The report no longer guesses the genome.** It takes the assembly from
