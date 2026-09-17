@@ -2,6 +2,27 @@
 
 ## Unreleased (v0.7.1)
 
+**`run_summary.json` and `run_manifest.tsv` are now named after the sample.** They were
+the only outputs without the sample in their filename, so two runs sharing an
+`--output-dir` silently overwrote each other's — leaving the first sample's profile to
+be reported against the second sample's metadata. Measured before the fix: a mouse
+profile and a human profile in one directory left a single `run_summary.json` describing
+the human run, and reporting the mouse profile picked up `chr1 = 248,956,422`. Recording
+chromosome lengths (below) made this sharper, since the wrong lengths then arrive with
+full confidence; two samples of the *same* genome collided with no warning at all.
+
+Now `<sample_id>.run_summary.json` and `<sample_id>.run_manifest.tsv`, matching
+`<sample_id>.cn_profile.tsv` beside them. The report prefers `<stem>.run_summary.json`
+and falls back to the bare name, and `summarize-runs` collects both, so existing result
+trees keep working untouched.
+
+`summarize-runs --format tsv` also had to change: `chrom_lengths` is a map and csv
+cannot serialize maps, which failed the whole command. It now writes an explicit column
+list — same columns in the same order as before, with `n_chrom_lengths` and
+`n_other_contigs` appended, so nothing parsing that table by position moves. The full
+map stays in the JSON output and in `run_summary.json`.
+
+
 **Fixed: hg19 and mm9 data were rendered against hg38 / mm10 lengths.** The assembly
 was reduced to a boolean `is_mouse`, so every human build resolved to the one human
 table (hg38) and every mouse build to mm10. Three consequences, all on real supported

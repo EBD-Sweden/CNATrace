@@ -142,7 +142,7 @@ fn resolve_run_outputs(
             sample_id,
             profile_path,
             Some(dir.join(format!("{stem}.run_manifest.tsv"))),
-            Some(dir.join("run_summary.json")),
+            Some(dir.join(format!("{stem}.run_summary.json"))),
         ));
     }
 
@@ -150,8 +150,14 @@ fn resolve_run_outputs(
     std::fs::create_dir_all(&dir)?;
 
     let profile_path = dir.join(format!("{sample_id}.cn_profile.tsv"));
-    let manifest_path = dir.join("run_manifest.tsv");
-    let summary_path = dir.join("run_summary.json");
+    // Named after the sample, like the profile and bins beside them. They used to
+    // be bare `run_manifest.tsv` / `run_summary.json`, so a second run into the same
+    // directory silently replaced the first's — leaving the earlier profile to be
+    // reported against another sample's metadata, and (since v0.7.1) another
+    // sample's chromosome lengths. Two samples of the same genome collided with no
+    // warning at all.
+    let manifest_path = dir.join(format!("{sample_id}.run_manifest.tsv"));
+    let summary_path = dir.join(format!("{sample_id}.run_summary.json"));
 
     Ok((
         sample_id,
@@ -1091,8 +1097,10 @@ mod tests {
 
         assert_eq!(sample_id, "K562_WGS");
         assert!(profile.ends_with("K562_WGS.cn_profile.tsv"));
-        assert!(manifest.unwrap().ends_with("run_manifest.tsv"));
-        assert!(summary.unwrap().ends_with("run_summary.json"));
+        // Named after the sample, so two runs sharing an output directory cannot
+        // overwrite each other's metadata.
+        assert!(manifest.unwrap().ends_with("K562_WGS.run_manifest.tsv"));
+        assert!(summary.unwrap().ends_with("K562_WGS.run_summary.json"));
     }
 
     #[test]

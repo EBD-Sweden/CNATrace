@@ -6,6 +6,91 @@ use csv::WriterBuilder;
 
 use crate::io::RunSummary;
 
+/// One row of the aggregate table: every scalar field of RunSummary, in the same
+/// order, with the two new columns appended so existing column positions do not
+/// move for anything already parsing this file.
+///
+/// It exists because `chrom_lengths` is a map and csv cannot serialize maps —
+/// serializing RunSummary directly fails the whole command with "serializing maps
+/// is not supported". Listing the columns explicitly also means a future map or
+/// vec field breaks the build here rather than someone's batch run.
+#[derive(serde::Serialize)]
+struct RunSummaryRow<'a> {
+    cnunify_version: &'a str,
+    command_line: &'a str,
+    sample_id: &'a str,
+    input_type: &'a str,
+    input_path: &'a str,
+    fasta: &'a str,
+    assay: Option<&'a str>,
+    reference: Option<&'a str>,
+    bin_size: u64,
+    min_mapq: u8,
+    method: &'a str,
+    method_used: &'a str,
+    gc_bias_r2: f64,
+    gc_skipped_due_to_weak_bias: bool,
+    output_profile: &'a str,
+    n_bins: usize,
+    n_segments: usize,
+    n_calls: usize,
+    runtime_total_s: f64,
+    stage_count_s: f64,
+    stage_correct_s: f64,
+    stage_segment_s: f64,
+    stage_call_s: f64,
+    cn_state_0: usize,
+    cn_state_1: usize,
+    cn_state_2: usize,
+    cn_state_3: usize,
+    cn_state_4: usize,
+    cn_state_5_plus: usize,
+    cbs_t: f64,
+    cbs_min_bins: usize,
+    n_chrom_lengths: usize,
+    n_other_contigs: usize,
+}
+
+impl<'a> From<&'a RunSummary> for RunSummaryRow<'a> {
+    fn from(s: &'a RunSummary) -> Self {
+        Self {
+            cnunify_version: &s.cnunify_version,
+            command_line: &s.command_line,
+            sample_id: &s.sample_id,
+            input_type: &s.input_type,
+            input_path: &s.input_path,
+            fasta: &s.fasta,
+            assay: s.assay.as_deref(),
+            reference: s.reference.as_deref(),
+            bin_size: s.bin_size,
+            min_mapq: s.min_mapq,
+            method: &s.method,
+            method_used: &s.method_used,
+            gc_bias_r2: s.gc_bias_r2,
+            gc_skipped_due_to_weak_bias: s.gc_skipped_due_to_weak_bias,
+            output_profile: &s.output_profile,
+            n_bins: s.n_bins,
+            n_segments: s.n_segments,
+            n_calls: s.n_calls,
+            runtime_total_s: s.runtime_total_s,
+            stage_count_s: s.stage_count_s,
+            stage_correct_s: s.stage_correct_s,
+            stage_segment_s: s.stage_segment_s,
+            stage_call_s: s.stage_call_s,
+            cn_state_0: s.cn_state_0,
+            cn_state_1: s.cn_state_1,
+            cn_state_2: s.cn_state_2,
+            cn_state_3: s.cn_state_3,
+            cn_state_4: s.cn_state_4,
+            cn_state_5_plus: s.cn_state_5_plus,
+            cbs_t: s.cbs_t,
+            cbs_min_bins: s.cbs_min_bins,
+            n_chrom_lengths: s.chrom_lengths.len(),
+            n_other_contigs: s.n_other_contigs,
+        }
+    }
+}
+
 pub fn collect_run_summaries(results_dir: &str) -> Result<Vec<RunSummary>> {
     let mut out = Vec::new();
     collect_recursive(Path::new(results_dir), &mut out)?;
@@ -26,7 +111,14 @@ fn collect_recursive(dir: &Path, out: &mut Vec<RunSummary>) -> Result<()> {
             continue;
         }
 
-        if path.file_name().and_then(|s| s.to_str()) == Some("run_summary.json") {
+        // `<sample>.run_summary.json` since v0.7.1; bare `run_summary.json` before
+        // that, and still written by nothing — but existing result trees are full of
+        // them, so both are collected.
+        let is_summary = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|n| n == "run_summary.json" || n.ends_with(".run_summary.json"));
+        if is_summary {
             let text = fs::read_to_string(&path)
                 .with_context(|| format!("failed to read {}", path.display()))?;
             let summary: RunSummary = serde_json::from_str(&text)
@@ -41,7 +133,12 @@ fn collect_recursive(dir: &Path, out: &mut Vec<RunSummary>) -> Result<()> {
 pub fn write_run_summaries_tsv(path: impl AsRef<Path>, summaries: &[RunSummary]) -> Result<()> {
     let mut wtr = WriterBuilder::new().delimiter(b'\t').from_path(path)?;
     for summary in summaries {
-        wtr.serialize(summary)?;
+        // `chrom_lengths` is a map, and csv cannot serialize maps — serializing
+        // RunSummary directly fails the whole run with "serializing maps is not
+        // supported". A table wants one scalar per column anyway, so the per-
+        // chromosome detail is reduced to a count here; the full map stays in
+        // run_summary.json, which is what the report reads.
+        wtr.serialize(RunSummaryRow::from(summary))?;
     }
     wtr.flush()?;
     Ok(())

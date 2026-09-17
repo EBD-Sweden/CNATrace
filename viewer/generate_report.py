@@ -295,7 +295,18 @@ def main():
         })
 
     summary = {}
-    summary_path = profile_path.parent / 'run_summary.json'
+    # `<stem>.run_summary.json` belongs to *this* profile. The bare name is what
+    # runs before v0.7.1 wrote, and is shared by every sample in the directory — so
+    # it is the fallback, not the first choice: preferring it would hand this
+    # profile another sample's metadata and chromosome lengths.
+    _stem = profile_path.name
+    for _suf in ('.cn_profile.tsv', '.tsv'):
+        if _stem.endswith(_suf):
+            _stem = _stem[:-len(_suf)]
+            break
+    summary_path = profile_path.parent / f'{_stem}.run_summary.json'
+    if not summary_path.exists():
+        summary_path = profile_path.parent / 'run_summary.json' 
     if summary_path.exists():
         try:
             summary = json.loads(summary_path.read_text())

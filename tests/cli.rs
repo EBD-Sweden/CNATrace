@@ -183,8 +183,8 @@ fn run_cool_output_dir_writes_contract_files() {
     cmd.assert().success();
 
     let profile = output_dir.join("test_cool.cn_profile.tsv");
-    let manifest = output_dir.join("run_manifest.tsv");
-    let summary = output_dir.join("run_summary.json");
+    let manifest = output_dir.join("test_cool.run_manifest.tsv");
+    let summary = output_dir.join("test_cool.run_summary.json");
 
     assert!(profile.exists());
     assert!(manifest.exists());
@@ -234,8 +234,8 @@ fn run_hic_output_dir_writes_contract_files() {
     cmd.assert().success();
 
     let profile = output_dir.join("test_hic.cn_profile.tsv");
-    let manifest = output_dir.join("run_manifest.tsv");
-    let summary = output_dir.join("run_summary.json");
+    let manifest = output_dir.join("test_hic.run_manifest.tsv");
+    let summary = output_dir.join("test_hic.run_summary.json");
 
     assert!(profile.exists());
     assert!(manifest.exists());
@@ -517,4 +517,56 @@ fn run_rejects_hmm_as_a_gc_method() {
     cmd.assert()
         .failure()
         .stderr(predicate::str::contains("--segmenter hmm"));
+}
+
+/// Two runs sharing one --output-dir must not overwrite each other's metadata.
+///
+/// They used to: the summary and manifest were bare `run_summary.json` /
+/// `run_manifest.tsv`, so the second run replaced the first's. The earlier profile
+/// was then reported against the other sample's metadata — and from v0.7.1 its
+/// recorded chromosome lengths, so a mouse profile could be laid out on human
+/// coordinates. Two samples of the same genome collided with no warning at all.
+#[test]
+fn two_runs_in_one_output_dir_keep_separate_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("shared");
+    let fa = dir.path().join("mini.fa");
+    fs::write(&fa, ">chr1\nACGTACGTACGTACGTACGT\n").unwrap();
+
+    let cools: Vec<NamedTempFile> = (0..2).map(|_| build_minimal_cool_file(false)).collect();
+    for (sample, cool) in ["sample_a", "sample_b"].iter().zip(&cools) {
+        let mut cmd = Command::cargo_bin("cnunify").unwrap();
+        cmd.args([
+            "run",
+            "--cool",
+            cool.path().to_str().unwrap(),
+            "--fasta",
+            fa.to_str().unwrap(),
+            "--bin-size",
+            "50",
+            "--gc-method",
+            "none",
+            "--sample-id",
+            sample,
+            "--assay",
+            "HiC",
+            "--reference",
+            "hg38",
+            "--output-dir",
+            out.to_str().unwrap(),
+        ]);
+        cmd.assert().success();
+    }
+
+    for sample in ["sample_a", "sample_b"] {
+        let summary = out.join(format!("{sample}.run_summary.json"));
+        assert!(summary.exists(), "{sample} lost its run_summary.json");
+        let text = fs::read_to_string(&summary).unwrap();
+        assert!(
+            text.contains(&format!("\"sample_id\": \"{sample}\"")),
+            "{sample}.run_summary.json describes a different sample: {text}"
+        );
+        assert!(out.join(format!("{sample}.run_manifest.tsv")).exists());
+        assert!(out.join(format!("{sample}.cn_profile.tsv")).exists());
+    }
 }
