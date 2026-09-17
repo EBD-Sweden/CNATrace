@@ -264,7 +264,13 @@ its summary, give it explicitly:
 cnunify report --profile SAMPLE.cn_profile.tsv --genome mm10    # mm10 | mm9 | hg38 | hg19
 ```
 
-Without either, the report **stops** rather than guess. It is not inferred from chromosome
+Runs from v0.7.1 onward record the chromosome lengths they used in `run_summary.json`
+(`chrom_lengths`, from the BAM header or the cooler `chroms` table), and the report
+prefers those over any assembly name — exact for any genome, including ones with no
+built-in size table. The name is kept as a label.
+
+Without recorded lengths, a named build is looked up (hg38, hg19, mm10, mm9). Without
+either, the report **stops** rather than guess. It is not inferred from chromosome
 names: rat has chr1–20 and would read as human, and a wrong assembly produces a
 plausible-looking but wrong figure — on a real mm10 sample, rendering it as human moved
 CN=2 from 54.7% to 48.3% and left 11.7% of the plot blank. Only human and mouse are

@@ -17,6 +17,7 @@
 ///   C3  filter_low_coverage — zero out bins below a depth fraction of the median
 use anyhow::{Context, Result};
 use rust_htslib::bam::{self, Read};
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -25,6 +26,45 @@ use crate::io::BinCount;
 
 /// Skip flags: unmapped | secondary | supplementary | QC-fail | duplicate
 const SKIP_FLAGS: u16 = 0x4 | 0x100 | 0x800 | 0x200 | 0x400;
+
+/// Is this a chromosome the report plots, as opposed to a scaffold/decoy/alt?
+///
+/// References carry anywhere from 66 contigs (our mm10) to several thousand with
+/// decoys, and only the canonical set is ever drawn — so only that set is worth
+/// recording.
+pub fn is_canonical_chrom(name: &str) -> bool {
+    let body = name.strip_prefix("chr").unwrap_or(name);
+    body.chars().all(|c| c.is_ascii_digit()) && !body.is_empty()
+        || matches!(body, "X" | "Y" | "M" | "MT")
+}
+
+/// Chromosome lengths from the BAM header — the lengths the bin scaffold below is
+/// built from, and therefore the coordinate space the profile lives in.
+///
+/// Recorded in run_summary.json so the report never has to infer sizes from an
+/// assembly *name*. A name is not enough: hg19 and hg38 are both "human" but differ
+/// by up to 2.8 Mb on chr9, and reading one as the other silently misplaces every
+/// coordinate. Returns the canonical chromosomes plus a count of everything else.
+pub fn chrom_lengths_from_bam(bam_path: &str) -> Result<(BTreeMap<String, u64>, usize)> {
+    let reader = bam::Reader::from_path(bam_path)
+        .with_context(|| format!("opening {bam_path} to read its header"))?;
+    let header = reader.header();
+    let mut out = BTreeMap::new();
+    let mut others = 0usize;
+    for tid in 0..header.target_count() {
+        let name = String::from_utf8_lossy(header.tid2name(tid)).to_string();
+        let len = header.target_len(tid).unwrap_or(0);
+        if len == 0 {
+            continue;
+        }
+        if is_canonical_chrom(&name) {
+            out.insert(name, len);
+        } else {
+            others += 1;
+        }
+    }
+    Ok((out, others))
+}
 
 pub fn count_reads(bam_path: &str, bin_size: u64, min_mapq: u8) -> Result<Vec<BinCount>> {
     anyhow::ensure!(bin_size > 0, "bin_size must be > 0");
@@ -218,4 +258,31 @@ pub fn filter_low_coverage(bins: &mut Vec<BinCount>, min_fraction: f64) {
         "      C3 low-cov filter: median={:.0} reads, threshold={} ({:.0}% of median), {} / {} bins zeroed",
         median, threshold, min_fraction * 100.0, n_filtered, bins.len()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn canonical_chroms_are_told_from_scaffolds() {
+        for good in ["chr1", "chr22", "chrX", "chrY", "chrM", "1", "X", "MT"] {
+            assert!(
+                super::is_canonical_chrom(good),
+                "{good} should be canonical"
+            );
+        }
+        for bad in [
+            "chrGL456210.1",
+            "GL000009.2",
+            "chr1_KI270706v1_random",
+            "chrUn_GL000195v1",
+            "chrEBV",
+            "HLA-A*01:01:01:01",
+            "",
+        ] {
+            assert!(
+                !super::is_canonical_chrom(bad),
+                "{bad} should not be canonical"
+            );
+        }
+    }
 }

@@ -193,6 +193,13 @@ fn run_cool_output_dir_writes_contract_files() {
     let summary_text = fs::read_to_string(summary).unwrap();
     assert!(summary_text.contains("\"sample_id\": \"test_cool\""));
     assert!(summary_text.contains("\"input_type\": \"cool\""));
+    // The coordinate space the profile was built in, taken from the cooler's
+    // chroms table — so the report never infers sizes from an assembly name.
+    // Not BAM-only: .cool/.hic inputs must carry it too.
+    assert!(
+        summary_text.contains("\"chrom_lengths\""),
+        "run_summary.json must record chromosome lengths for .cool inputs too: {summary_text}"
+    );
 }
 
 #[test]

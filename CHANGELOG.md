@@ -2,6 +2,38 @@
 
 ## Unreleased (v0.7.1)
 
+**Fixed: hg19 and mm9 data were rendered against hg38 / mm10 lengths.** The assembly
+was reduced to a boolean `is_mouse`, so every human build resolved to the one human
+table (hg38) and every mouse build to mm10. Three consequences, all on real supported
+builds:
+
+- hg19 coordinates plotted on hg38 lengths, and CN percentages computed against the
+  hg38 genome size. A fully-diploid hg19 profile came out at **CN=2 = 100.24%**.
+- A false `This profile is probably from another species` warning on *every* hg19
+  report, because the fit check compared hg19 coordinates to hg38 lengths.
+- The report displayed `Genome: human (hg38)` while `run_summary.json` said `hg19` —
+  attributing the tool's substitution to the user's own metadata. `--genome hg19` did
+  not help; it took the same branch.
+
+**`cnunify run` now records the chromosome lengths it used** in `run_summary.json`
+(`chrom_lengths`, canonical chromosomes only, plus `n_other_contigs`). These come from
+the BAM header — or the cooler `chroms` table for `.cool`/`.hic` — which is where the
+bin scaffold comes from, so they describe the profile's actual coordinate space. The
+report prefers them over any name.
+
+This is the real fix. An assembly *name* does not determine lengths, so looking one up
+in a table is still a guess about what the name means; recorded lengths are exact, need
+no table, and work for genomes that have none — a rat profile with recorded lengths now
+renders correctly, which was impossible before. Verified end to end: with `reference`
+and `fasta` removed from the summary entirely, the report still renders identically
+from the lengths alone.
+
+Resolution order is now: recorded lengths → a named build with a table (hg38, hg19,
+mm10, mm9) → stop. Bare `human`/`mouse` are refused — they name a species, not a build,
+and mm9/mm10 are both mouse. An unknown name is refused rather than mapped onto the
+nearest table.
+
+
 **`--engine rust` no longer guesses the genome either.** v0.7.0 fixed this for the
 default Plotly engine and missed the canvas one: given a mm10 profile with no
 `run_summary.json`, `cnunify report --engine rust` still fell back to human chromosome

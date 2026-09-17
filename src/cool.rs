@@ -4,6 +4,35 @@ use hdf5::{File, Group};
 
 use crate::io::BinCount;
 
+/// Chromosome lengths from a cooler's `chroms` table — the .cool/.hic equivalent of
+/// the BAM header, so this field is not BAM-only.
+pub fn chrom_lengths_from_cool(
+    path: &str,
+    target_bin_size: u64,
+) -> Result<(std::collections::BTreeMap<String, u64>, usize)> {
+    let file = File::open(path).with_context(|| format!("opening cooler {path}"))?;
+    let group = if file.link_exists("chroms") && file.link_exists("bins") {
+        file.group("/")?
+    } else {
+        select_mcool_group(&file, target_bin_size)?
+    };
+    let names = read_string_dataset(&group.dataset("chroms/name")?)?;
+    let lengths = read_u64_dataset(&group.dataset("chroms/length")?)?;
+    let mut out = std::collections::BTreeMap::new();
+    let mut others = 0usize;
+    for (n, l) in names.iter().zip(lengths.iter()) {
+        if *l == 0 {
+            continue;
+        }
+        if crate::count::is_canonical_chrom(n) {
+            out.insert(n.clone(), *l);
+        } else {
+            others += 1;
+        }
+    }
+    Ok((out, others))
+}
+
 pub fn read_cool_counts(path: &str, target_bin_size: u64) -> Result<Vec<BinCount>> {
     anyhow::ensure!(target_bin_size > 0, "bin_size must be > 0");
 

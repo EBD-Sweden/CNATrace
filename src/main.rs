@@ -791,7 +791,19 @@ timepoints for CN inference and interpret results with caution."
 
             if let (Some(manifest_path), Some(summary_path)) = (manifest_path, summary_path) {
                 let cn_hist = cn_state_histogram(&calls);
+                // Record the coordinate space this profile was built in, so the
+                // report never has to infer chromosome sizes from an assembly name.
+                // Best-effort: a failure here must not lose a completed run.
+                let (chrom_lengths, n_other_contigs) = match input_type {
+                    "bam" => count::chrom_lengths_from_bam(input_path).unwrap_or_default(),
+                    "cool" | "mcool" => {
+                        cool::chrom_lengths_from_cool(input_path, bin_size).unwrap_or_default()
+                    }
+                    _ => Default::default(),
+                };
                 let summary = RunSummary {
+                    chrom_lengths,
+                    n_other_contigs,
                     cnunify_version: env!("CARGO_PKG_VERSION").to_string(),
                     command_line: shell_quoted_argv(),
                     sample_id: sample_id.clone(),

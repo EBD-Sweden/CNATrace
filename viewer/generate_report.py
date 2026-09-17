@@ -49,54 +49,133 @@ MOUSE_CHROM_SIZES = {
 }
 
 
+HG19_CHROM_SIZES = {
+    'chr1':249250621,'chr2':243199373,'chr3':198022430,'chr4':191154276,
+    'chr5':180915260,'chr6':171115067,'chr7':159138663,'chr8':146364022,
+    'chr9':141213431,'chr10':135534747,'chr11':135006516,'chr12':133851895,
+    'chr13':115169878,'chr14':107349540,'chr15':102531392,'chr16':90354753,
+    'chr17':81195210,'chr18':78077248,'chr19':59128983,'chr20':63025520,
+    'chr21':48129895,'chr22':51304566,'chrX':155270560,'chrY':59373566,
+}
+
+MM9_CHROM_SIZES = {
+    'chr1':197195432,'chr2':181748087,'chr3':159599783,'chr4':155630120,
+    'chr5':152537259,'chr6':149517037,'chr7':152524553,'chr8':131738871,
+    'chr9':124076172,'chr10':129993255,'chr11':121843856,'chr12':121257530,
+    'chr13':120284312,'chr14':125194864,'chr15':103494974,'chr16':98319150,
+    'chr17':95272651,'chr18':90772031,'chr19':61342430,
+    'chrX':166650296,'chrY':15902555,
+}
+
+# Assemblies we hold lengths for. The *build* is the key, not the species: hg19
+# and hg38 differ by up to 2.8 Mb on chr9, and mm9/mm10 chr1 by 1.7 Mb, so
+# collapsing either pair loses real coordinates. A name with no table here is
+# refused rather than mapped onto the nearest one.
+ASSEMBLIES = {
+    'hg38': (CHROM_ORDER, CHROM_SIZES),
+    'hg19': (CHROM_ORDER, HG19_CHROM_SIZES),
+    'mm10': (MOUSE_CHROM_ORDER, MOUSE_CHROM_SIZES),
+    'mm9':  (MOUSE_CHROM_ORDER, MM9_CHROM_SIZES),
+}
+
+# Names that unambiguously denote one of the builds above. GRCh37 and hg19 share
+# chromosome lengths; so do GRCm38 and mm10. Bare "human"/"mouse" are deliberately
+# absent — they name a species, not a build, and picking one is the guess this
+# whole path exists to avoid.
+ASSEMBLY_ALIASES = {
+    'hg38': 'hg38', 'grch38': 'hg38',
+    'hg19': 'hg19', 'grch37': 'hg19', 'hs37': 'hg19', 'hs37d5': 'hg19', 'b37': 'hg19',
+    'mm10': 'mm10', 'grcm38': 'mm10',
+    'mm9': 'mm9', 'ncbim37': 'mm9',
+}
+
+
 def warn(msg):
     """Report a problem loudly. A wrong-but-plausible figure is worse than a noisy one."""
     print(f"WARNING: {msg}", file=sys.stderr)
 
 
 def resolve_genome(summary, cli_genome):
-    """Return (is_mouse, how_it_was_decided) — or exit.
+    """Return (chrom_order, chrom_sizes, label, source) — or exit.
 
-    Deliberately does not guess. Only human (hg38) and mouse (mm10) size tables
-    exist, and a wrong choice is not visibly wrong: it silently shifts the genome
-    layout and every CN percentage (on a real mm10 sample, CN=2 moved 54.7% ->
-    48.3% and "uncalled" 6.2% -> 17.2%).
+    Three sources, in order of authority:
 
-    Heuristics were tried and are not safe. Inferring from chromosome names reads
-    rat (rn6, chr1-20) as human because of chr20, then draws rat chr1 (282.8 Mb)
-    on human chr1 (248.9 Mb). So: take the reference from run_summary.json or
-    --genome, and if neither is present, stop and say what to pass.
+    1. `chrom_lengths` recorded in run_summary.json — the lengths the run's own
+       coordinate space was built from (BAM header / cooler chroms). Exact for any
+       genome, including ones no table here covers.
+    2. A named build (`--genome`, or `reference`/`fasta` in the summary) with a
+       table below.
+    3. Nothing — stop and say what to pass.
+
+    Deliberately does not guess. Picking the wrong build is not visibly wrong: it
+    shifts the genome layout and every CN percentage. hg19 rendered on hg38 lengths
+    put CN=2 at 100.24% of the genome on a fully-diploid profile — and reported the
+    data as "probably from another species" while the summary said hg19.
     """
+    # 1. lengths recorded by the run itself.
+    rec = summary.get('chrom_lengths')
+    if isinstance(rec, dict) and rec:
+        sizes = {c: int(n) for c, n in rec.items() if int(n) > 0}
+        order = [c for c in canonical_order(sizes)]
+        label = summary.get('reference') or 'recorded lengths'
+        return order, sizes, label, 'chromosome lengths recorded by the run'
+
+    # 2. a named build.
+    def lookup(name, how):
+        key = ASSEMBLY_ALIASES.get(name.strip().lower())
+        if key is None:
+            sys.exit(
+                f"ERROR: no chromosome lengths for assembly '{name}' (from {how}).\n"
+                f"  Known builds: {', '.join(sorted(set(ASSEMBLY_ALIASES.values())))}.\n"
+                f"  A build is not mapped onto a similar one — hg19 drawn on hg38 lengths\n"
+                f"  silently misplaces every coordinate and skews the CN percentages.\n"
+                f"  Re-run with a newer cnunify so run_summary.json records the actual\n"
+                f"  chromosome lengths, and any assembly will work."
+            )
+        order, sizes = ASSEMBLIES[key]
+        return order, sizes, key, how
+
     if cli_genome:
-        g = cli_genome.lower()
-        if g in ('mm10', 'mm9', 'mouse', 'grcm38', 'grcm39'):
-            return True, f'--genome {cli_genome}'
-        if g in ('hg38', 'hg19', 'human', 'grch38', 'grch37'):
-            return False, f'--genome {cli_genome}'
-        sys.exit(f"ERROR: unsupported --genome '{cli_genome}'. "
-                 f"Only mouse (mm10/mm9) and human (hg38/hg19) are supported.")
+        return lookup(cli_genome, f'--genome {cli_genome}')
 
-    ref = (summary.get('reference') or '') + ' ' + str(summary.get('fasta') or '')
-    if any(k in ref for k in ('mm10', 'mm9', 'GRCm')):
-        return True, 'run_summary reference'
-    if any(k in ref for k in ('hg38', 'hg19', 'GRCh', 'hs37', 'b37')):
-        return False, 'run_summary reference'
+    ref = f"{summary.get('reference') or ''} {summary.get('fasta') or ''}"
+    for token, key in (('mm10', 'mm10'), ('GRCm38', 'mm10'), ('mm9', 'mm9'),
+                       ('hg38', 'hg38'), ('GRCh38', 'hg38'),
+                       ('hg19', 'hg19'), ('GRCh37', 'hg19'), ('hs37', 'hg19'), ('b37', 'hg19')):
+        if token in ref:
+            order, sizes = ASSEMBLIES[key]
+            return order, sizes, key, 'run_summary reference'
 
-    # Name the command the user actually typed. CNUNIFY_VERSION is set only when
-    # the bundled engine is driven by the binary.
+    # 3. nothing to go on.
     how = ('cnunify report --profile <profile.tsv> --genome mm10'
            if os.environ.get('CNUNIFY_VERSION')
            else 'generate_report.py <profile.tsv> [out.html] --genome mm10')
     sys.exit(
         "ERROR: cannot determine the genome for this profile.\n"
-        "  The report needs the assembly to lay out chromosomes and to compute CN\n"
-        "  percentages. It is not inferred from chromosome names: rat has chr1-20 and\n"
+        "  The report needs chromosome lengths to lay out the genome and to compute CN\n"
+        "  percentages. They are not inferred from chromosome names: rat has chr1-20 and\n"
         "  would read as human, and a wrong assembly yields a plausible-looking but\n"
         "  incorrect figure rather than an obvious error.\n"
         "  Either:\n"
         "    - re-run so run_summary.json records it:  cnunify run --reference mm10 ...\n"
         f"    - or state it here:  {how}\n"
-        "  Supported: mm10, mm9 (mouse); hg38, hg19 (human)."
+        f"  Known builds: {', '.join(sorted(set(ASSEMBLY_ALIASES.values())))}."
+    )
+
+
+def canonical_order(sizes):
+    """chr1..chrN, then chrX, chrY — the chromosomes the genome panel draws.
+
+    Recorded lengths arrive in whatever order the BAM header had, and carry
+    scaffolds we do not plot.
+    """
+    def key(c):
+        body = c[3:] if c.startswith('chr') else c
+        return (0, int(body)) if body.isdigit() else (1, {'X': 0, 'Y': 1}.get(body, 2))
+    return sorted(
+        (c for c in sizes
+         if re.fullmatch(r'chr(\d{1,2}|X|Y)', c if c.startswith('chr') else 'chr' + c)),
+        key=key,
     )
 
 
@@ -229,10 +308,10 @@ def main():
 
     sample_name = summary.get('sample_id') or profile_path.stem.replace('.cn_profile', '')
 
-    is_mouse, species_src = resolve_genome(summary, cli_genome)
-    chrom_order = MOUSE_CHROM_ORDER if is_mouse else CHROM_ORDER
-    chrom_sizes  = MOUSE_CHROM_SIZES  if is_mouse else CHROM_SIZES
-    if not check_genome_fits(segments, chrom_sizes, 'mm10' if is_mouse else 'hg38'):
+    chrom_order, chrom_sizes, assembly, species_src = resolve_genome(summary, cli_genome)
+    # Only used for the chrY footnote wording, which differs between species.
+    is_mouse = assembly.startswith('mm') or assembly.lower().startswith('grcm')
+    if not check_genome_fits(segments, chrom_sizes, assembly):
         species_src += ' [ASSEMBLY MISMATCH]'
 
     dels  = sum(1 for s in segments if s['cn_state'] < 2)
@@ -287,6 +366,7 @@ def main():
         chrx_frac=chrx_frac,
         is_mouse=is_mouse,
         species_src=species_src,
+        assembly=assembly,
         summary=summary,
         chrom_order=chrom_order,
         chrom_sizes=chrom_sizes,
@@ -462,7 +542,7 @@ def build_genome_plot(segments, bins, chrom_order, chrom_sizes, plotlyjs=True):
 
 def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
                chrx_loss_pct, chrx_frac, is_mouse, summary, chrom_order, chrom_sizes,
-               species_src='', plotlyjs=True):
+               species_src='', plotlyjs=True, assembly=''):
 
     genome_plot_html = build_genome_plot(segments, bins, chrom_order, chrom_sizes, plotlyjs)
     n_seg      = len(segments)
@@ -524,7 +604,7 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
             f'CN 2. {_shape} Sex is not inferred from the data, and these bins are '
             f'counted separately from autosomal deletions.'
         )
-    _chry_label = 'mm10 chrY' if is_mouse else 'chrY'
+    _chry_label = f'{assembly} chrY' if assembly else 'chrY'
     _chry_reason = (
         'Mouse chrY is >95% ampliconic repeats and heterochromatin '
         '(Ssty/Sly/Rbmy gene families) — no unique alignments possible, '
@@ -533,7 +613,8 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
         'Human chrY has a large non-recombining region with many repetitive '
         'sequences; most bins are unmappable and excluded from this plot.'
     )
-    _notes.append(f'<b>{_chry_label}</b>: {_chry_reason}')
+    if assembly in ('mm10', 'mm9', 'hg38', 'hg19'):
+        _notes.append(f'<b>{_chry_label}</b>: {_chry_reason}')
     _footnote_html = ''.join(
         f'<div class="cn-note">ⓘ {n}</div>' for n in _notes
     )
@@ -593,8 +674,15 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
     # Outside the `if summary:` block: the genome layout is chosen even when there
     # is no summary, and that choice is exactly what used to go wrong silently.
     if species_src:
-        # Label from the resolved flag, never by string-matching the source text.
-        _sp = 'mouse (mm10)' if is_mouse else 'human (hg38)'
+        # Name the assembly actually used. This used to print a hardcoded
+        # 'hg38'/'mm10' from a boolean, so an hg19 run was reported as hg38 —
+        # attributing a substitution the tool made to the user's own summary.
+        # The species prefix appears only for builds we actually recognise: with
+        # recorded lengths the assembly can be anything, and guessing the species
+        # from a name is the same mistake one level down.
+        _species = {'mm10': 'mouse', 'mm9': 'mouse',
+                    'hg38': 'human', 'hg19': 'human'}.get(assembly)
+        _sp = f'{_species} ({escape(assembly)})' if _species else escape(assembly)
         _badge = f' <span class="badge">{escape(species_src)}</span>'
         meta_rows += (f'<tr><td class="ml">Genome</td><td class="mv">{_sp}{_badge}</td></tr>')
 

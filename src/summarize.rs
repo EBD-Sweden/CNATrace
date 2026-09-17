@@ -64,6 +64,8 @@ mod tests {
 
     fn summary(sample_id: &str) -> RunSummary {
         RunSummary {
+            chrom_lengths: Default::default(),
+            n_other_contigs: 0,
             cnunify_version: "0.0.0-test".into(),
             command_line: "cnunify run --test".into(),
             sample_id: sample_id.to_string(),

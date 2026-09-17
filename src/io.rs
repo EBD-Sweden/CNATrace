@@ -56,6 +56,17 @@ pub struct RunSummary {
     /// re-run. Older summaries predate the field and leave it empty.
     #[serde(default)]
     pub command_line: String,
+    /// Chromosome lengths the run's coordinate space was built from (BAM header /
+    /// cooler chroms), canonical chromosomes only. Authoritative for the report:
+    /// an assembly *name* does not determine lengths (hg19 vs hg38 differ by up to
+    /// 2.8 Mb on chr9), and this works for genomes no size table covers. Empty on
+    /// summaries written before v0.7.1.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub chrom_lengths: std::collections::BTreeMap<String, u64>,
+    /// How many non-canonical contigs (scaffolds, decoys, alts) the reference had.
+    /// Recorded as a count because some references carry thousands.
+    #[serde(default)]
+    pub n_other_contigs: usize,
     pub sample_id: String,
     pub input_type: String,
     pub input_path: String,
