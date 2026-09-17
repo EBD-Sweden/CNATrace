@@ -80,6 +80,27 @@ fn infer_sample_id(input_path: &str) -> String {
         .to_string()
 }
 
+/// The invocation, quoted so it can be pasted back into a shell.
+///
+/// Only args needing it are quoted, so the common case stays readable. Paths with
+/// spaces and glob characters are the ones that matter — an unquoted replay of
+/// those silently runs against different inputs.
+fn shell_quoted_argv() -> String {
+    std::env::args()
+        .map(|a| {
+            if !a.is_empty()
+                && a.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_=/.,:+@".contains(c))
+            {
+                a
+            } else {
+                format!("'{}'", a.replace('\'', r"'\''"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn resolve_run_outputs(
     input_path: &str,
     sample_id: Option<&str>,
@@ -96,7 +117,33 @@ fn resolve_run_outputs(
         .unwrap_or_else(|| infer_sample_id(input_path));
 
     if let Some(output) = output {
-        return Ok((sample_id, PathBuf::from(output), None, None));
+        // --output used to write neither a manifest nor a summary, so `cnunify
+        // report` had no metadata, no run command, and no reference — which made
+        // it lay mouse samples out on human chromosomes. Write both next to the
+        // profile so --output and --output-dir produce the same evidence.
+        let profile_path = PathBuf::from(output);
+        let dir = profile_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        // Name them after the profile, not the directory: --output mode may put
+        // several samples side by side in one directory.
+        let stem = profile_path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .map(|n| {
+                n.strip_suffix(".cn_profile.tsv")
+                    .map(str::to_string)
+                    .unwrap_or_else(|| n.strip_suffix(".tsv").unwrap_or(&n).to_string())
+            })
+            .unwrap_or_else(|| sample_id.clone());
+        return Ok((
+            sample_id,
+            profile_path,
+            Some(dir.join(format!("{stem}.run_manifest.tsv"))),
+            Some(dir.join("run_summary.json")),
+        ));
     }
 
     let dir = PathBuf::from(output_dir.unwrap());
@@ -481,6 +528,20 @@ enum Commands {
         /// existing reports.
         #[arg(long, default_value = "plotly", value_parser = ["plotly", "rust"])]
         engine: String,
+        /// Reference assembly: mm10/mm9 or hg38/hg19. Normally unnecessary —
+        /// `cnunify run` records it in run_summary.json and the report reads it
+        /// from there. Supply it only for a profile separated from its summary;
+        /// without either, the report stops rather than guess the assembly.
+        #[arg(long)]
+        genome: Option<String>,
+        /// How plotly.js is delivered. "embed" (default) makes each report a
+        /// single self-contained file that works offline and survives being sent
+        /// on its own. "directory" writes plotly.min.js once beside the reports
+        /// and shrinks each one by ~4.7 MB — worthwhile for a whole cohort in one
+        /// folder, but a report moved away from that file renders blank. "cdn"
+        /// is smallest and needs internet to display.
+        #[arg(long, default_value = "embed", value_parser = ["embed", "directory", "cdn"])]
+        plotlyjs: String,
     },
 }
 
@@ -689,13 +750,27 @@ timepoints for CN inference and interpret results with caution."
             io::write_cn_calls(&profile_path, &calls)?;
 
             // Task 17: optionally emit the bin-level GC-corrected log2 ratios
-            // (cn_profile.tsv is segment-level only). Written as a sibling of
-            // the profile, named <sample_id>.cn_bins.tsv.
+            // (cn_profile.tsv is segment-level only). Named from the *profile*,
+            // not the sample id: under --output the profile name comes from the
+            // flag while sample_id is inferred from the BAM, so the two diverged
+            // (OLINEU_WGS_bicro_CD16.cn_profile.tsv beside
+            // OLINEU_WGS_bicro-CD16.cn_bins.tsv) and `cnunify report` — which
+            // looks for <profile stem>.cn_bins.tsv — silently dropped the bins
+            // track with no warning.
             if output_bins {
+                let bins_stem = profile_path
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .map(|n| {
+                        n.strip_suffix(".cn_profile.tsv")
+                            .map(str::to_string)
+                            .unwrap_or_else(|| n.strip_suffix(".tsv").unwrap_or(&n).to_string())
+                    })
+                    .unwrap_or_else(|| sample_id.clone());
                 let bins_path = profile_path
                     .parent()
-                    .map(|p| p.join(format!("{sample_id}.cn_bins.tsv")))
-                    .unwrap_or_else(|| PathBuf::from(format!("{sample_id}.cn_bins.tsv")));
+                    .map(|p| p.join(format!("{bins_stem}.cn_bins.tsv")))
+                    .unwrap_or_else(|| PathBuf::from(format!("{bins_stem}.cn_bins.tsv")));
                 io::write_corrected(&bins_path, &corrected)?;
                 eprintln!(
                     "      Wrote {} per-bin log2 ratios → {}",
@@ -707,6 +782,8 @@ timepoints for CN inference and interpret results with caution."
             if let (Some(manifest_path), Some(summary_path)) = (manifest_path, summary_path) {
                 let cn_hist = cn_state_histogram(&calls);
                 let summary = RunSummary {
+                    cnunify_version: env!("CARGO_PKG_VERSION").to_string(),
+                    command_line: shell_quoted_argv(),
                     sample_id: sample_id.clone(),
                     input_type: input_type.to_string(),
                     input_path: input_path.to_string(),
@@ -946,6 +1023,8 @@ timepoints for CN inference and interpret results with caution."
             profile,
             output,
             engine,
+            genome,
+            plotlyjs,
         } => {
             ensure_file_exists(&profile, "--profile")?;
             let out = if engine == "rust" {
@@ -954,6 +1033,8 @@ timepoints for CN inference and interpret results with caution."
                 report_plotly::generate(
                     std::path::Path::new(&profile),
                     output.as_deref().map(std::path::Path::new),
+                    genome.as_deref(),
+                    &plotlyjs,
                 )?
             };
             eprintln!("Report → {}", out.display());

@@ -142,7 +142,6 @@ pub fn segment(bins: &[CorrectedBin], t_threshold: f64, min_bins: usize) -> Resu
     Ok(segments)
 }
 
-
 /// Segment with a Gaussian HMM instead of CBS.
 ///
 /// This is the HMM's proper home. It used to sit in the GC-correction stage,
@@ -165,10 +164,7 @@ pub fn segment_hmm(
     iters: usize,
     self_trans: f64,
 ) -> Result<Vec<Segment>> {
-    anyhow::ensure!(
-        n_states >= 2,
-        "--hmm-states must be >= 2 (got {n_states})"
-    );
+    anyhow::ensure!(n_states >= 2, "--hmm-states must be >= 2 (got {n_states})");
     anyhow::ensure!(
         (0.0..1.0).contains(&self_trans),
         "--hmm-self-trans must be in [0, 1) (got {self_trans})"
@@ -278,8 +274,14 @@ mod tests {
             end: 100,
             log2_ratio: 0.0,
         }];
-        assert!(segment_hmm(&bins, 1, 10, 0.9).is_err(), "n_states=1 must error");
-        assert!(segment_hmm(&bins, 4, 10, 1.0).is_err(), "self_trans=1.0 must error");
+        assert!(
+            segment_hmm(&bins, 1, 10, 0.9).is_err(),
+            "n_states=1 must error"
+        );
+        assert!(
+            segment_hmm(&bins, 4, 10, 1.0).is_err(),
+            "self_trans=1.0 must error"
+        );
     }
 
     /// Segments must never span a chromosome boundary.

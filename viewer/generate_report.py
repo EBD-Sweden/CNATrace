@@ -3,13 +3,17 @@
 Generate a self-contained MultiQC-style HTML report for a CNATrace run.
 
 Usage:
-    python generate_report.py <cn_profile.tsv> [output.html]
+    python generate_report.py <cn_profile.tsv> [output.html] [--genome mm10|hg38]
+
+The assembly is normally read from run_summary.json (`reference`), which
+`cnunify run` writes. Pass --genome only for a profile without its summary.
 
 If cn_bins.tsv exists alongside the profile, bin-level scatter is included.
 If run_summary.json exists alongside the profile, metadata is shown.
 """
 
-import sys, csv, json
+import sys, os, re, csv, json
+from html import escape
 from pathlib import Path
 import plotly.graph_objects as go
 import plotly.io as pio
@@ -45,6 +49,95 @@ MOUSE_CHROM_SIZES = {
 }
 
 
+def warn(msg):
+    """Report a problem loudly. A wrong-but-plausible figure is worse than a noisy one."""
+    print(f"WARNING: {msg}", file=sys.stderr)
+
+
+def resolve_genome(summary, cli_genome):
+    """Return (is_mouse, how_it_was_decided) — or exit.
+
+    Deliberately does not guess. Only human (hg38) and mouse (mm10) size tables
+    exist, and a wrong choice is not visibly wrong: it silently shifts the genome
+    layout and every CN percentage (on a real mm10 sample, CN=2 moved 54.7% ->
+    48.3% and "uncalled" 6.2% -> 17.2%).
+
+    Heuristics were tried and are not safe. Inferring from chromosome names reads
+    rat (rn6, chr1-20) as human because of chr20, then draws rat chr1 (282.8 Mb)
+    on human chr1 (248.9 Mb). So: take the reference from run_summary.json or
+    --genome, and if neither is present, stop and say what to pass.
+    """
+    if cli_genome:
+        g = cli_genome.lower()
+        if g in ('mm10', 'mm9', 'mouse', 'grcm38', 'grcm39'):
+            return True, f'--genome {cli_genome}'
+        if g in ('hg38', 'hg19', 'human', 'grch38', 'grch37'):
+            return False, f'--genome {cli_genome}'
+        sys.exit(f"ERROR: unsupported --genome '{cli_genome}'. "
+                 f"Only mouse (mm10/mm9) and human (hg38/hg19) are supported.")
+
+    ref = (summary.get('reference') or '') + ' ' + str(summary.get('fasta') or '')
+    if any(k in ref for k in ('mm10', 'mm9', 'GRCm')):
+        return True, 'run_summary reference'
+    if any(k in ref for k in ('hg38', 'hg19', 'GRCh', 'hs37', 'b37')):
+        return False, 'run_summary reference'
+
+    # Name the command the user actually typed. CNUNIFY_VERSION is set only when
+    # the bundled engine is driven by the binary.
+    how = ('cnunify report --profile <profile.tsv> --genome mm10'
+           if os.environ.get('CNUNIFY_VERSION')
+           else 'generate_report.py <profile.tsv> [out.html] --genome mm10')
+    sys.exit(
+        "ERROR: cannot determine the genome for this profile.\n"
+        "  The report needs the assembly to lay out chromosomes and to compute CN\n"
+        "  percentages. It is not inferred from chromosome names: rat has chr1-20 and\n"
+        "  would read as human, and a wrong assembly yields a plausible-looking but\n"
+        "  incorrect figure rather than an obvious error.\n"
+        "  Either:\n"
+        "    - re-run so run_summary.json records it:  cnunify run --reference mm10 ...\n"
+        f"    - or state it here:  {how}\n"
+        "  Supported: mm10, mm9 (mouse); hg38, hg19 (human)."
+    )
+
+
+def check_genome_fits(segments, chrom_sizes, label):
+    """Warn if the profile does not fit the chosen size table.
+
+    Only human and mouse tables exist. Any other genome will be forced onto one of
+    them — e.g. rat (rn6) has chr1-20, so the chr20 tell alone reads as human and
+    rat chr1 (282.8 Mb) gets drawn on human chr1 (248.9 Mb), truncated and with a
+    wrong CN denominator, silently. Coordinates that overrun the table are the
+    reliable signal that the genome is neither supported species.
+    """
+    over, unknown = {}, set()
+    for s in segments:
+        c = s['chrom'] if s['chrom'].startswith('chr') else 'chr' + s['chrom']
+        size = chrom_sizes.get(c)
+        if size is None:
+            unknown.add(c)
+        elif s['end'] > size:
+            over[c] = max(over.get(c, 0), s['end'])
+    if over:
+        worst = sorted(over.items(), key=lambda kv: -kv[1])[:3]
+        detail = ', '.join(f"{c} reaches {e/1e6:.1f} Mb > {chrom_sizes[c]/1e6:.1f} Mb" for c, e in worst)
+        warn(f"coordinates do not fit the {label} assembly: {detail}.\n"
+             f"         This profile is probably from another species. Only human and "
+             f"mouse are supported — the genome plot and the CN percentages will be wrong.")
+        return False
+    # Unplaced/random/alt scaffolds are absent from the size table by design and
+    # are excluded from the plot on every normal run — warning about them would
+    # cry wolf. A *canonical-looking* name that is missing is the real signal:
+    # that is how rat chr20 shows up against mm10.
+    canon = sorted(c for c in unknown if re.fullmatch(r'chr(\d{1,2}|X|Y)', c))
+    if canon:
+        warn(f"{len(canon)} chromosome(s) are not part of the {label} assembly: "
+             f"{', '.join(canon)}.\n"
+             f"         They are excluded from the plot and the CN summary. If this profile "
+             f"is not {label}, pass the right --genome.")
+        return False
+    return True
+
+
 def load_tsv(path, fields):
     rows = []
     with open(path, newline='') as f:
@@ -70,9 +163,42 @@ def main():
         print(__doc__)
         sys.exit(1)
 
-    profile_path = Path(sys.argv[1]).resolve()
-    if len(sys.argv) > 2:
-        output_path = Path(sys.argv[2]).resolve()
+    # `--genome X` may appear anywhere; everything else is positional. The
+    # pipeline normally supplies the assembly via run_summary.json, so this flag
+    # is only needed for a profile that arrived without its summary.
+    argv, cli_genome = [], os.environ.get('CNUNIFY_GENOME') or None
+    plotlyjs_mode = os.environ.get('CNUNIFY_PLOTLYJS') or 'embed'
+    it = iter(sys.argv[1:])
+    for a in it:
+        if a == '--plotlyjs':
+            plotlyjs_mode = next(it, None) or ''
+        elif a.startswith('--plotlyjs='):
+            plotlyjs_mode = a.split('=', 1)[1]
+        elif a == '--genome':
+            cli_genome = next(it, None)
+            if cli_genome is None:
+                sys.exit("ERROR: --genome needs a value (mm10, mm9, hg38 or hg19).")
+        elif a.startswith('--genome='):
+            cli_genome = a.split('=', 1)[1]
+        else:
+            argv.append(a)
+    if not argv:
+        print(__doc__)
+        sys.exit(1)
+
+    # embed (default): one self-contained ~15 MB file, works offline forever and
+    # survives being emailed on its own — the documented promise, so it stays the
+    # default. directory: plotly.min.js written once beside the reports, which
+    # take ~200 KB each; the win only appears from the second report in a folder,
+    # and moving a report away from that file breaks it. cdn: smallest, but blank
+    # plots on an offline cluster.
+    if plotlyjs_mode not in ('embed', 'directory', 'cdn'):
+        sys.exit(f"ERROR: --plotlyjs must be embed, directory or cdn (got '{plotlyjs_mode}').")
+    plotlyjs = {'embed': True, 'directory': 'directory', 'cdn': 'cdn'}[plotlyjs_mode]
+
+    profile_path = Path(argv[0]).resolve()
+    if len(argv) > 1:
+        output_path = Path(argv[1]).resolve()
     else:
         stem = profile_path.name.replace('.cn_profile.tsv', '').replace('.tsv', '')
         output_path = profile_path.parent / f"{stem}.report.html"
@@ -94,16 +220,20 @@ def main():
     if summary_path.exists():
         try:
             summary = json.loads(summary_path.read_text())
-        except Exception:
-            pass
+        except Exception as exc:
+            # Do not swallow this. Without the summary the report loses its
+            # metadata, its run command, and — before detect_species below — used
+            # to silently fall back to human chromosome sizes.
+            warn(f"could not parse {summary_path}: {exc}\n"
+                 f"         Metadata and the run command will be missing.")
 
     sample_name = summary.get('sample_id') or profile_path.stem.replace('.cn_profile', '')
 
-    # detect species from reference field or chrom set
-    ref = summary.get('reference', '') or summary.get('fasta', '')
-    is_mouse = 'mm10' in ref or 'mm9' in ref or 'GRCm' in ref
+    is_mouse, species_src = resolve_genome(summary, cli_genome)
     chrom_order = MOUSE_CHROM_ORDER if is_mouse else CHROM_ORDER
     chrom_sizes  = MOUSE_CHROM_SIZES  if is_mouse else CHROM_SIZES
+    if not check_genome_fits(segments, chrom_sizes, 'mm10' if is_mouse else 'hg38'):
+        species_src += ' [ASSEMBLY MISMATCH]'
 
     dels  = sum(1 for s in segments if s['cn_state'] < 2)
     gains = sum(1 for s in segments if s['cn_state'] > 2)
@@ -140,6 +270,12 @@ def main():
     cn_dist[6] = _uncalled_bp / _ref_base * 100
 
     chrx_loss_pct = cn_dist.get(2, 0)
+    # What fraction of chrX *itself* is below CN 2. This is what separates the two
+    # explanations: a single X copy is a property of the whole chromosome, whereas
+    # a focal CN<2 stretch on chrX is a deletion like any other and must not be
+    # explained away as hemizygosity.
+    _chrx_len = chrom_sizes.get('chrX', 0)
+    chrx_frac = (_bp[2] / _chrx_len * 100) if _chrx_len else 0.0
 
     html = build_html(
         sample_name=sample_name,
@@ -148,16 +284,33 @@ def main():
         dels=dels, gains=gains, amps=amps,
         cn_dist=cn_dist,
         chrx_loss_pct=chrx_loss_pct,
+        chrx_frac=chrx_frac,
         is_mouse=is_mouse,
+        species_src=species_src,
         summary=summary,
         chrom_order=chrom_order,
         chrom_sizes=chrom_sizes,
+        plotlyjs=plotlyjs,
     )
+    if plotlyjs == 'directory':
+        # plotly emits <script src="plotly.min.js"> but does not write it, so a
+        # report rendered this way is blank until the file is beside it.
+        try:
+            from plotly.offline import get_plotlyjs
+            side = output_path.parent / 'plotly.min.js'
+            js = get_plotlyjs()
+            if not side.exists() or side.read_text(encoding='utf-8') != js:
+                side.write_text(js, encoding='utf-8')
+        except Exception as exc:
+            warn(f"could not write {output_path.parent / 'plotly.min.js'}: {exc}\n"
+                 f"         The report will not render until that file is present. "
+                 f"Re-run without --plotlyjs directory for a self-contained file.")
+
     output_path.write_text(html, encoding='utf-8')
     print(f"Report → {output_path}")
 
 
-def build_genome_plot(segments, bins, chrom_order, chrom_sizes):
+def build_genome_plot(segments, bins, chrom_order, chrom_sizes, plotlyjs=True):
     """Return a self-contained Plotly HTML div for the genome-wide CN profile."""
     def norm(c):
         return c if c.startswith('chr') else 'chr' + c
@@ -295,7 +448,7 @@ def build_genome_plot(segments, bins, chrom_order, chrom_sizes):
 
     return pio.to_html(
         fig,
-        include_plotlyjs=True,
+        include_plotlyjs=plotlyjs,
         full_html=False,
         config={
             'responsive': True,
@@ -308,9 +461,10 @@ def build_genome_plot(segments, bins, chrom_order, chrom_sizes):
 
 
 def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
-               chrx_loss_pct, is_mouse, summary, chrom_order, chrom_sizes):
+               chrx_loss_pct, chrx_frac, is_mouse, summary, chrom_order, chrom_sizes,
+               species_src='', plotlyjs=True):
 
-    genome_plot_html = build_genome_plot(segments, bins, chrom_order, chrom_sizes)
+    genome_plot_html = build_genome_plot(segments, bins, chrom_order, chrom_sizes, plotlyjs)
     n_seg      = len(segments)
     n_bins     = len(bins)
     bin_size   = summary.get('bin_size', '')
@@ -326,7 +480,7 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
     _bar_defs = [
         (0, '#1d4ed8', 'Hom. deletion, autosomal (CN=0)'),
         (1, '#93c5fd', 'Deletion, autosomal (CN=1)'),
-        (2, '#a78bfa', 'chrX hemizygosity (CN<2, sex chr.)'),
+        (2, '#a78bfa', 'chrX at CN<2'),
         (3, '#9ca3af', 'Normal (CN=2)'),
         (4, '#f87171', 'Gain (CN=3–4)'),
         (5, '#b91c1c', 'Amplification (CN≥5)'),
@@ -348,10 +502,27 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
     # sex chromosome / chrY footnotes
     _notes = []
     if chrx_loss_pct > 5:
+        # Do not assert a cause. A single X (male-derived, or X loss in a female
+        # line) and a real deletion look identical in copy number alone; the
+        # distinguishing evidence is extent, so report that and let the reader
+        # decide. Whole-chromosome is consistent with hemizygosity; anything
+        # focal is not explained by it.
+        if chrx_frac >= 80:
+            _shape = (f'It spans {chrx_frac:.0f}% of chrX, i.e. essentially the whole '
+                      f'chromosome — the pattern expected from a single X copy '
+                      f'(male-derived cells, or loss of one X in a female-derived line) '
+                      f'rather than a somatic deletion.')
+        elif chrx_frac >= 20:
+            _shape = (f'It covers {chrx_frac:.0f}% of chrX, so it is <b>not</b> explained by '
+                      f'a single X copy alone — part of chrX is at a different copy number. '
+                      f'Worth inspecting directly.')
+        else:
+            _shape = (f'It covers only {chrx_frac:.0f}% of chrX, which is focal: this looks like '
+                      f'a deletion, not sex-chromosome dosage.')
         _notes.append(
-            f'<b>chrX (purple)</b>: {chrx_loss_pct:.1f}% of the callable genome shows reduced copy number '
-            f'due to sex-chromosome hemizygosity (one X copy in male-derived cells). '
-            f'This is not a somatic deletion.'
+            f'<b>chrX (purple)</b>: {chrx_loss_pct:.1f}% of the reference is chrX called below '
+            f'CN 2. {_shape} Sex is not inferred from the data, and these bins are '
+            f'counted separately from autosomal deletions.'
         )
     _chry_label = 'mm10 chrY' if is_mouse else 'chrY'
     _chry_reason = (
@@ -394,6 +565,38 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
         if runtime:    meta_rows += row('Runtime', f'{float(runtime):.1f} s')
         meta_rows += row('Segments', f'{n_seg:,}')
         if n_bins:     meta_rows += row('Bins', f'{n_bins:,}')
+        # Which build produced the *run* — not the one drawing this page. The two
+        # can differ (re-rendering an old profile), and the run version is what
+        # explains the numbers: behaviour has changed under identical arguments
+        # (assay-specific CBS in v0.6.5, `hmm` dropped from --gc-method in v0.6.8).
+        run_ver = summary.get('cnunify_version') or ''
+        rpt_ver = os.environ.get('CNUNIFY_VERSION') or ''
+        if run_ver and rpt_ver and run_ver != rpt_ver:
+            meta_rows += row('cnunify version',
+                             f'{escape(run_ver)} <span class="badge">run</span>'
+                             f' · {escape(rpt_ver)} <span class="badge">rendered this report</span>')
+        elif run_ver or rpt_ver:
+            label = 'run' if run_ver else 'rendered this report'
+            meta_rows += row('cnunify version',
+                             f'{escape(run_ver or rpt_ver)} <span class="badge">{label}</span>')
+        else:
+            # Pre-v0.6.9 summaries carry no version. Say so rather than showing
+            # the renderer's version as if it were the run's.
+            meta_rows += row('cnunify version',
+                             'unknown <span class="badge">summary predates version recording</span>')
+        # The exact invocation, so the run can be repeated without re-deriving
+        # every default from the parsed fields above.
+        cmdline = summary.get('command_line') or ''
+        if cmdline:
+            meta_rows += row('Run command',
+                             f'<code style="word-break:break-all">{escape(cmdline)}</code>')
+    # Outside the `if summary:` block: the genome layout is chosen even when there
+    # is no summary, and that choice is exactly what used to go wrong silently.
+    if species_src:
+        # Label from the resolved flag, never by string-matching the source text.
+        _sp = 'mouse (mm10)' if is_mouse else 'human (hg38)'
+        _badge = f' <span class="badge">{escape(species_src)}</span>'
+        meta_rows += (f'<tr><td class="ml">Genome</td><td class="mv">{_sp}{_badge}</td></tr>')
 
         # reconstruct command from summary fields
         cmd_parts = ['cnunify run']

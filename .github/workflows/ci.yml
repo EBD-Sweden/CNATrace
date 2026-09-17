@@ -1,0 +1,74 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev libbz2-dev liblzma-dev zlib1g-dev samtools python3
+
+      - name: Install Python dependencies
+        run: |
+          python3 -m pip install --break-system-packages cooler
+          # The same pinned wheels the binary embeds — so the viewer tests
+          # exercise the Plotly that actually ships, not whatever PyPI resolves.
+          python3 -m pip install --break-system-packages viewer/wheels/*.whl
+
+      - name: Rust format check
+        run: cargo fmt --all -- --check
+
+      - name: Rust check
+        run: cargo check --all-targets
+
+      - name: Rust tests
+        run: cargo test
+
+      - name: Python checks
+        run: |
+          python3 -m py_compile scripts/*.py viewer/*.py pytests/*.py
+          python3 -m unittest discover -s pytests -p 'test_*.py'
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The report engine is compiled into the binary from viewer/, and rendering
+      # needs python3 in the runtime image. Both were missing and neither shows up
+      # in `cargo test`: the build failed only inside Docker, and `cnunify report`
+      # only failed once someone ran it in the container. So build the image and
+      # actually render a report in it.
+      - name: Build image
+        run: docker build -t cnunify:ci .
+
+      - name: Render a report inside the container
+        run: |
+          set -euo pipefail
+          mkdir -p "$PWD/ci-out"
+          cp tests/data/*.cn_profile.tsv "$PWD/ci-out/sample.cn_profile.tsv" 2>/dev/null \
+            || printf 'chrom\tstart\tend\tlog2_ratio\tcn_state\nchr1\t0\t1000000\t0.0\t2\nchr1\t1000000\t2000000\t1.0\t4\n' \
+               > "$PWD/ci-out/sample.cn_profile.tsv"
+          # HOME is deliberately left unset: the engine cache must fall back to a
+          # writable location instead of failing on an unwritable home.
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME= \
+            -v "$PWD/ci-out:/data" cnunify:ci \
+            report --profile /data/sample.cn_profile.tsv --genome mm10
+          test -s "$PWD/ci-out/sample.report.html"
+          grep -q 'plotly' "$PWD/ci-out/sample.report.html"
+          echo "rendered $(du -h "$PWD/ci-out/sample.report.html" | cut -f1) report in-container"

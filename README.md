@@ -256,11 +256,36 @@ cnunify report --profile results/SAMPLE/SAMPLE.cn_profile.tsv
 
 If `SAMPLE.cn_bins.tsv` and `run_summary.json` exist alongside the profile, they are picked up automatically.
 
+**Genome.** The assembly comes from `run_summary.json` (`reference`), which `cnunify run`
+writes — so on the normal path there is nothing to pass. For a profile that arrived without
+its summary, give it explicitly:
+
+```bash
+cnunify report --profile SAMPLE.cn_profile.tsv --genome mm10    # mm10 | mm9 | hg38 | hg19
+```
+
+Without either, the report **stops** rather than guess. It is not inferred from chromosome
+names: rat has chr1–20 and would read as human, and a wrong assembly produces a
+plausible-looking but wrong figure — on a real mm10 sample, rendering it as human moved
+CN=2 from 54.7% to 48.3% and left 11.7% of the plot blank. Only human and mouse are
+supported; a declared assembly the coordinates do not fit is flagged in the report.
+
+**File size.** Each report embeds plotly.js (~4.7 MB) so it works offline and survives being
+sent on its own. For a whole cohort in one directory, `--plotlyjs directory` writes
+`plotly.min.js` once beside the reports and shrinks each to ~34 kB — 50 samples go from
+~235 MB to ~7 MB. A report moved away from that file renders blank, so keep `embed` (the
+default) for anything you send onward.
+
+**Cache location.** The engine unpacks to `$CNUNIFY_CACHE_DIR`, else `$XDG_CACHE_HOME`, else
+`~/.cache`, else the temp dir — whichever is writable first. Set `CNUNIFY_CACHE_DIR` on a
+cluster with a read-only home. The directory name includes a fingerprint of the bundled
+script, so upgrading cnunify always re-unpacks rather than reusing an older renderer.
+
 **Engine.** `cnunify report` renders with **Plotly**, the renderer behind every validated
 report (WebGL bin + segment layers, legend toggles, 3x PNG export, CN distribution bar).
 Plotly 6.6.0 — which bundles plotly.js v3.4.0 — **ships inside the binary**; the only
 runtime requirement is `python3 >= 3.9` on PATH. Nothing is installed system-wide, no venv,
-no pip, no network. On first use it unpacks into `~/.cache/cnunify/` (about 2 s); later runs
+no pip, no network. On first use it unpacks into the cache directory (about 2 s); later runs
 take ~1.8 s. Point `CNUNIFY_PYTHON` at a specific interpreter if needed.
 
 The output is one self-contained HTML file (~15 MB, Plotly.js inlined) that works offline.

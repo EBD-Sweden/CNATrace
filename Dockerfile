@@ -17,6 +17,12 @@ ENV PATH="/opt/cmake-3.30.5-linux-x86_64/bin:${PATH}"
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY src/ src/
+# The report engine is embedded into the binary at compile time
+# (`include_str!("../viewer/generate_report.py")` plus the pinned Plotly wheels),
+# so these are build inputs, not optional extras — without them the build fails
+# to compile rather than merely losing the report.
+COPY viewer/generate_report.py viewer/generate_report.py
+COPY viewer/wheels/ viewer/wheels/
 
 RUN cargo build --release --locked
 
@@ -24,9 +30,11 @@ RUN cargo build --release --locked
 FROM debian:bookworm-slim
 
 # cnunify links rust-htslib statically and never shells out to samtools, so the
-# runtime image only needs the compression libs (production audit MEDIUM #9).
+# runtime image only needs the compression libs (production audit MEDIUM #9) —
+# plus python3, which `cnunify report` runs the bundled Plotly engine with.
+# Plotly itself is inside the binary; this is the bare interpreter, no pip.
 RUN apt-get update && apt-get install -y \
-    libbz2-1.0 liblzma5 zlib1g \
+    libbz2-1.0 liblzma5 zlib1g python3 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /build/target/release/cnunify /usr/local/bin/cnunify

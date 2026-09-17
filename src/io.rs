@@ -45,6 +45,17 @@ pub struct CnCall {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunSummary {
+    /// Build that produced this run. The rest of this file records what was
+    /// *requested*; behaviour has changed between versions under identical
+    /// arguments (assay-specific CBS in v0.6.5, `hmm` removed from --gc-method in
+    /// v0.6.8), so the arguments alone do not identify what actually happened.
+    #[serde(default)]
+    pub cnunify_version: String,
+    /// The literal argv of the invocation, shell-quoted. Reproducing a run from
+    /// the parsed fields means re-deriving every default; this is the command to
+    /// re-run. Older summaries predate the field and leave it empty.
+    #[serde(default)]
+    pub command_line: String,
     pub sample_id: String,
     pub input_type: String,
     pub input_path: String,

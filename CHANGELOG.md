@@ -1,5 +1,87 @@
 # Changelog
 
+## v0.7.0 — 2026-09-17
+
+**The report no longer guesses the genome.** It takes the assembly from
+`run_summary.json` (`reference`), which `cnunify run` already writes, or from an
+explicit `--genome mm10|mm9|hg38|hg19`. With neither, it stops and says how to
+supply it instead of picking a species.
+
+It previously fell back to human whenever `run_summary.json` was missing. That is
+not a visible failure: on a real mm10 sample the fallback moved CN=2 from 54.7% to
+48.3% and "uncalled" from 6.2% to 17.2%, and the report looked plausible either
+way. Inferring from chromosome names was tried and rejected — rat (rn6) has
+chr1-20, so the chr20 tell reads as human and rat chr1 (282.8 Mb) gets drawn on
+human chr1 (248.9 Mb). Only human and mouse size tables exist; anything else is
+now refused rather than coerced.
+
+A declared assembly is still checked against the data: coordinates that overrun
+the table, or a canonical chromosome absent from it, produce a loud warning and an
+`[ASSEMBLY MISMATCH]` marker in the report's Genome row. Unplaced scaffolds
+(`chrGL456210.1` and friends) are expected and stay silent.
+
+**Fixed: the report engine cache ignored changes to the renderer.** The unpacked
+engine was keyed on `PLOTLY_VERSION` alone, so any machine that had run an earlier
+release kept executing *that* release's `generate_report.py` after the binary was
+upgraded — every renderer fix from v0.6.5 through v0.6.8 silently did nothing
+there, while the report still displayed the new version (which comes from the
+binary, not the script). The cache directory is now keyed on the script's content
+as well: `~/.cache/cnunify/report-plotly-<plotly>-<script-fingerprint>/`. Stale
+directories from earlier versions are inert and can be deleted.
+
+**Fixed: the Docker image could not build, and could not render.** The build stage
+copied only `src/`, but the binary embeds `viewer/generate_report.py` and the Plotly
+wheels via `include_str!`/`include_bytes!` — so `docker build` failed to compile. The
+runtime image also had no `python3`, so `cnunify report` could not have run even once
+built. Both are fixed, and CI now builds the image and renders a report inside it,
+because neither failure is visible to `cargo test`.
+
+**`run_summary.json` records the build and the command line.** New fields
+`cnunify_version` and `command_line` (the literal argv, shell-quoted). The rest of the
+file records what was *requested*; identical arguments have produced different results
+across versions, so the arguments alone never identified a run. The report shows both,
+and flags the case where the version that produced the run differs from the one
+rendering the page.
+
+**The report engine cache tolerates an unwritable `$HOME`.** Read-only homes on HPC
+login nodes, and containers running as a uid whose `$HOME` does not exist, previously
+failed with a bare permission error from inside the unpack. The cache root is now the
+first *writable, absolute* candidate of `CNUNIFY_CACHE_DIR`, `XDG_CACHE_HOME`,
+`$HOME/.cache`, then the temp dir. (`HOME=""` resolved to the relative `.cache`, which
+would have unpacked the engine into the working directory.)
+
+**`--plotlyjs embed|directory|cdn`** (`cnunify report --plotlyjs`, default `embed`).
+`directory` writes `plotly.min.js` once beside the reports and drops each one by
+~4.7 MB — a cohort of 50 goes from ~235 MB to ~7 MB. `embed` stays the default: one
+file, offline, still correct when mailed on its own.
+
+**chrX is described, not diagnosed.** The report stated that reduced chrX copy number
+was "due to sex-chromosome hemizygosity (one X copy in male-derived cells)" — asserting
+a sex the data does not establish, and explaining away any real chrX deletion. It now
+reports how much of chrX is affected and distinguishes whole-chromosome (consistent
+with a single X, from a male-derived line or loss of one X) from focal (which
+hemizygosity does not explain). The legend reads "chrX at CN<2".
+
+**Minor bump, not a patch — two changes break existing automation.**
+
+1. `cnunify report` now **exits non-zero** on a profile with no `run_summary.json` and
+   no `--genome`, where it used to emit a (silently human-referenced) report.
+2. `cn_bins.tsv` is named from the **profile stem** rather than the inferred
+   `sample_id`. `--output-dir` output is unchanged (verified on real data); only
+   `--output <path>` differs, where the old rule named the bins after the BAM — so two
+   `--output` runs from one BAM into one directory wrote the same bins filename and the
+   second silently overwrote the first, while `cnunify report` found no
+   `<profile stem>.cn_bins.tsv` and dropped the bin layer. No existing results are
+   mismatched and no manuscript figure is affected. See `MIGRATION-0.7.0.md`.
+
+Also: `--output` writes two additional files into the output directory, the report
+engine cache path changed (one re-unpack per machine), and the chrX legend text
+changed.
+
+**Viewer tests.** `pytests/test_generate_report.py` — stdlib `unittest`, no pytest
+needed, picked up by the existing `unittest discover -s pytests` in CI, which now also
+installs the pinned wheels the binary embeds.
+
 ## v0.6.8 — 2026-09-13
 
 **`hmm` removed from `--gc-method`; re-homed as `--segmenter hmm`.** It was never a
@@ -86,6 +168,13 @@ reference). ChIP/ATAC results produced with the old `hmm` path will differ — p
   rendered as blank holes rather than a floor line.
 - Reports now record the **cnunify version** and include `--min-mapq` in the reconstructed
   run command (it was omitted, so the command shown did not reproduce its own run).
+
+  > **Correction (see Unreleased).** This applied only to the Rust canvas renderer
+  > (`--engine rust`). The Plotly renderer became the default in this same release and
+  > did neither, so on the default path reports from v0.6.6–v0.6.8 carry no version and
+  > no run command. Both are present from the Unreleased entry onward, and the version
+  > now comes from `run_summary.json` — the build that produced the run, not the one
+  > drawing the page.
 
 ## v0.6.5
 

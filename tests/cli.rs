@@ -386,7 +386,6 @@ fn build_minimal_cool_file(as_mcool: bool) -> NamedTempFile {
         .create("count")
         .unwrap();
 
-
     // Release HDF5's advisory lock before the spawned cnunify opens this file;
     // otherwise H5Fopen intermittently fails with 'unable to lock file'.
     h5.close().unwrap();

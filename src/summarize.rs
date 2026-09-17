@@ -64,6 +64,8 @@ mod tests {
 
     fn summary(sample_id: &str) -> RunSummary {
         RunSummary {
+            cnunify_version: "0.0.0-test".into(),
+            command_line: "cnunify run --test".into(),
             sample_id: sample_id.to_string(),
             input_type: "bam".to_string(),
             input_path: format!("/data/{sample_id}.bam"),
