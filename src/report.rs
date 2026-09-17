@@ -10,7 +10,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde_json::json;
 
 use crate::io::{self, CnCall, CorrectedBin};
@@ -101,7 +101,11 @@ fn fmt_bp(bp: u64) -> String {
 }
 
 /// Generate the report. Returns the path written.
-pub fn generate(profile_path: &str, output: Option<&str>) -> Result<PathBuf> {
+pub fn generate(
+    profile_path: &str,
+    output: Option<&str>,
+    genome_opt: Option<&str>,
+) -> Result<PathBuf> {
     let profile = PathBuf::from(profile_path);
     let dir = profile.parent().unwrap_or(Path::new(".")).to_path_buf();
     let fname = profile
@@ -157,9 +161,49 @@ pub fn generate(profile_path: &str, output: Option<&str>) -> Result<PathBuf> {
         }
     };
 
-    // species from reference / fasta field
-    let refhint = format!("{} {}", sstr("reference"), sstr("fasta"));
-    let is_mouse = ["mm10", "mm9", "GRCm"].iter().any(|k| refhint.contains(k));
+    // Assembly from --genome, else the run's reference/fasta field. Never guessed:
+    // an empty hint used to fall through to HUMAN, which silently laid mouse
+    // samples out on human chromosomes — same defect as the Plotly engine had, and
+    // not visibly wrong (CN=2 reads 48.26% instead of 54.68% on a real mm10 WGS
+    // sample). Matches the Plotly path so both engines refuse the same inputs.
+    let is_mouse = match genome_opt {
+        Some(g) => {
+            let g = g.to_ascii_lowercase();
+            if ["mm10", "mm9", "mouse", "grcm38", "grcm39"].contains(&g.as_str()) {
+                true
+            } else if ["hg38", "hg19", "human", "grch38", "grch37"].contains(&g.as_str()) {
+                false
+            } else {
+                bail!(
+                    "unsupported --genome '{g}'. Only mouse (mm10/mm9) and human \
+                     (hg38/hg19) are supported."
+                );
+            }
+        }
+        None => {
+            let refhint = format!("{} {}", sstr("reference"), sstr("fasta"));
+            if ["mm10", "mm9", "GRCm"].iter().any(|k| refhint.contains(k)) {
+                true
+            } else if ["hg38", "hg19", "GRCh", "hs37", "b37"]
+                .iter()
+                .any(|k| refhint.contains(k))
+            {
+                false
+            } else {
+                bail!(
+                    "cannot determine the genome for this profile.\n\
+                     \x20 The report needs the assembly to lay out chromosomes and to compute CN\n\
+                     \x20 percentages. It is not inferred from chromosome names: rat has chr1-20 and\n\
+                     \x20 would read as human, and a wrong assembly yields a plausible-looking but\n\
+                     \x20 incorrect figure rather than an obvious error.\n\
+                     \x20 Either:\n\
+                     \x20   - re-run so run_summary.json records it:  cnunify run --reference mm10 ...\n\
+                     \x20   - or state it here:  cnunify report --profile <profile.tsv> --genome mm10\n\
+                     \x20 Supported: mm10, mm9 (mouse); hg38, hg19 (human)."
+                );
+            }
+        }
+    };
     let genome: &[(&str, u64)] = if is_mouse { MOUSE } else { HUMAN };
     let order: Vec<&str> = genome.iter().map(|(c, _)| *c).collect();
     let sizes = |c: &str| {
@@ -601,7 +645,9 @@ mod tests {
         writeln!(f, "chr15\t85000000\t104043685\t1.4\t4").unwrap();
         drop(f);
 
-        let out = generate(prof.to_str().unwrap(), None).unwrap();
+        // mm10 coordinates (chr5 ends at 151,834,684), and no run_summary.json
+        // alongside — so the assembly has to be stated rather than guessed.
+        let out = generate(prof.to_str().unwrap(), None, Some("mm10")).unwrap();
         let html = std::fs::read_to_string(&out).unwrap();
         assert!(html.starts_with("<!DOCTYPE html>"));
         assert!(html.ends_with("</html>"));
@@ -616,5 +662,35 @@ mod tests {
             "no plotly dependency"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rust_engine_refuses_to_guess_the_genome() {
+        // Regression: with no reference hint this engine fell through to HUMAN and
+        // drew mouse data on human chromosomes — 48.26% CN=2 instead of 54.68% on a
+        // real mm10 WGS sample, with nothing on screen to say so. The Plotly engine
+        // was fixed in v0.7.0; this path was missed.
+        let dir = tempfile::tempdir().unwrap();
+        let prof = dir.path().join("S.cn_profile.tsv");
+        let mut f = std::fs::File::create(&prof).unwrap();
+        writeln!(f, "chrom\tstart\tend\tlog2_ratio\tcn_state").unwrap();
+        writeln!(f, "chr5\t0\t40000000\t2.3\t5").unwrap();
+        drop(f);
+
+        let err = generate(prof.to_str().unwrap(), None, None).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("cannot determine the genome"), "got: {msg}");
+        assert!(
+            msg.contains("--genome"),
+            "the error must say how to fix it: {msg}"
+        );
+
+        // An explicit value works, and an unsupported one is refused rather than
+        // coerced onto the nearest table.
+        assert!(generate(prof.to_str().unwrap(), None, Some("mm10")).is_ok());
+        assert!(generate(prof.to_str().unwrap(), None, Some("rn6"))
+            .unwrap_err()
+            .to_string()
+            .contains("rn6"));
     }
 }

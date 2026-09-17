@@ -1028,7 +1028,7 @@ timepoints for CN inference and interpret results with caution."
         } => {
             ensure_file_exists(&profile, "--profile")?;
             let out = if engine == "rust" {
-                report::generate(&profile, output.as_deref())?
+                report::generate(&profile, output.as_deref(), genome.as_deref())?
             } else {
                 report_plotly::generate(
                     std::path::Path::new(&profile),
