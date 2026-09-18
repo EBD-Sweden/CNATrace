@@ -2,6 +2,24 @@
 
 ## Unreleased (v0.7.1)
 
+**chrY is a sex chromosome too.** The bucket separating sex-chromosome dosage from
+somatic deletions matched only the *primary* sex chromosome, so CN<2 on chrY — normal
+hemizygosity in a male sample — was counted as an autosomal deletion. Invisible on mouse,
+whose chrY is >95% ampliconic repeat and sits on the log2 = -5 floor, but on a male human
+profile it mis-scores chrY's 57.2 Mb: measured on a synthetic hg38 male, 8.1% of the
+genome moved out of "deletion" and into sex-chromosome dosage. Both X and Y (or Z and W
+in birds) are now bucketed together, in both engines, and the legend names them. Genomes
+with no sex chromosome — yeast, where chrX is chromosome 10 — bucket none.
+
+The "spans N% of chrX" note still measures the primary chromosome alone, or adding chrY
+would push it past 100%.
+
+**`--engine rust` also had the v0.7.1 summary rename missed.** It looked only for the
+bare `run_summary.json`, so it could not find `<sample>.run_summary.json` and refused
+profiles the Plotly engine renders. It now prefers the per-sample file and falls back,
+same order as the viewer.
+
+
 **`--engine rust` brought to parity.** Every assembly fix in this release landed in the
 Plotly engine first; the canvas engine kept its own two size tables and ignored recorded
 chromosome lengths, so it still drew hg19 on hg38 lengths (a fully diploid hg19 profile

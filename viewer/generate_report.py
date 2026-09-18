@@ -288,6 +288,21 @@ def _chrom_sort_key(names):
     return key
 
 
+def sex_chromosomes(order):
+    """Every sex chromosome present: X and Y, or Z and W.
+
+    All of them are hemizygous in the heterogametic sex, so CN<2 on any of them is
+    dosage rather than a somatic deletion. Bucketing only the primary one left chrY
+    (and chrW) counted as autosomal deletions. On mouse that is invisible — chrY is
+    >95% ampliconic repeat and sits on the -5 floor — but human chrY has mappable
+    sequence, and a male sample would have had it scored as a deletion.
+    """
+    upper = {_body(n).upper() for n in order}
+    roman_mode = bool(upper & {'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI'})
+    wanted = {'Z', 'W'} if 'Z' in upper else (set() if roman_mode else {'X', 'Y'})
+    return [n for n in order if _body(n).upper() in wanted]
+
+
 def primary_sex_chromosome(order):
     """The hemizygous sex chromosome, if this assembly has one we recognise.
 
@@ -419,6 +434,7 @@ def main():
     # genome reclassified chromosome 10 — a sixteenth of the genome — as a sex
     # chromosome, and on a bird genome missed chrZ entirely.
     sex_chrom = primary_sex_chromosome(chrom_order)
+    sex_chroms = set(sex_chromosomes(chrom_order))
     _all_len = sum(summary.get('chrom_lengths', {}).values()) or 0
     _drawn_len = sum(chrom_sizes.get(c, 0) for c in chrom_order)
     excluded_pct = (1 - _drawn_len / _all_len) * 100 if _all_len else 0.0
@@ -434,6 +450,7 @@ def main():
     _std_chroms = set(chrom_order)
     # buckets: 0=auto hom-del, 1=auto del, 2=chrX del, 3=normal, 4=gain, 5=amp
     _bp = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
+    _primary_bp = 0   # the X (or Z) alone — the note's 'spans N% of chrX' needs it
     for s in segments:
         c = s['chrom'] if s['chrom'].startswith('chr') else 'chr' + s['chrom']
         if c not in _std_chroms:
@@ -442,8 +459,10 @@ def main():
             continue
         cn = s['cn_state']
         length = s['end'] - s['start']
-        if sex_chrom and c == sex_chrom and cn < 2:
+        if c in sex_chroms and cn < 2:
             _bp[2] += length
+            if c == sex_chrom:
+                _primary_bp += length
         elif cn == 0:   _bp[0] += length
         elif cn == 1:   _bp[1] += length
         elif cn == 2:   _bp[3] += length
@@ -463,7 +482,7 @@ def main():
     # a focal CN<2 stretch on chrX is a deletion like any other and must not be
     # explained away as hemizygosity.
     _chrx_len = chrom_sizes.get(sex_chrom, 0) if sex_chrom else 0
-    chrx_frac = (_bp[2] / _chrx_len * 100) if _chrx_len else 0.0
+    chrx_frac = (_primary_bp / _chrx_len * 100) if _chrx_len else 0.0
 
     html = build_html(
         sample_name=sample_name,
@@ -474,6 +493,7 @@ def main():
         chrx_loss_pct=chrx_loss_pct,
         chrx_frac=chrx_frac,
         sex_chrom=sex_chrom,
+        sex_chroms_ordered=sex_chromosomes(chrom_order),
         excluded_pct=excluded_pct,
         is_mouse=is_mouse,
         species_src=species_src,
@@ -654,6 +674,7 @@ def build_genome_plot(segments, bins, chrom_order, chrom_sizes, plotlyjs=True):
 def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
                chrx_loss_pct, chrx_frac, is_mouse, summary, chrom_order, chrom_sizes,
                species_src='', plotlyjs=True, assembly='', sex_chrom=None,
+               sex_chroms_ordered=(),
                excluded_pct=0.0):
 
     genome_plot_html = build_genome_plot(segments, bins, chrom_order, chrom_sizes, plotlyjs)
@@ -672,7 +693,7 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
     _bar_defs = [
         (0, '#1d4ed8', 'Hom. deletion, autosomal (CN=0)'),
         (1, '#93c5fd', 'Deletion, autosomal (CN=1)'),
-        (2, '#a78bfa', f'{sex_chrom} at CN<2' if sex_chrom else 'sex chromosome at CN<2'),
+        (2, '#a78bfa', (', '.join(sex_chroms_ordered) + ' at CN<2') if sex_chroms_ordered else 'sex chromosome at CN<2'),
         (3, '#9ca3af', 'Normal (CN=2)'),
         (4, '#f87171', 'Gain (CN=3–4)'),
         (5, '#b91c1c', 'Amplification (CN≥5)'),

@@ -232,6 +232,26 @@ class ChromosomeSelection(unittest.TestCase):
         self.assertEqual(yeast.index('chrX'), 9, 'yeast chrX sorts as chromosome 10')
         self.assertEqual(worm[-1], 'chrX', 'worm chrX sorts last, as a sex chromosome')
 
+    def test_all_sex_chromosomes_are_bucketed_not_just_the_primary(self):
+        # chrY is hemizygous in a male sample exactly as chrX is, so CN<2 there is
+        # dosage, not a deletion. Bucketing only the primary left chrY scored as an
+        # autosomal deletion — invisible on mouse, whose chrY sits on the -5 floor,
+        # but 8.1% of a male human profile.
+        human = self.CASES['human'][0]
+        order = gr.plot_chromosomes(human)
+        self.assertEqual(gr.sex_chromosomes(order), ['chrX', 'chrY'])
+
+        bird = gr.plot_chromosomes(self.CASES['chicken'][0])
+        self.assertEqual(gr.sex_chromosomes(bird), ['chrZ', 'chrW'])
+
+        # Yeast has neither: its chrX is chromosome 10.
+        yeast = gr.plot_chromosomes(self.CASES['yeast'][0])
+        self.assertEqual(gr.sex_chromosomes(yeast), [])
+
+        # Worm has an X but no Y at all.
+        worm = gr.plot_chromosomes(self.CASES['c_elegans'][0])
+        self.assertEqual(gr.sex_chromosomes(worm), ['chrX'])
+
     def test_sex_chromosome_is_z_in_birds(self):
         chicken = gr.plot_chromosomes(self.CASES['chicken'][0])
         self.assertEqual(gr.primary_sex_chromosome(chicken), 'chrZ')

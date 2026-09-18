@@ -142,6 +142,32 @@ fn sort_key(n: &str, roman_mode: bool) -> (u8, u32, String) {
     (2, 0, b)
 }
 
+/// Every sex chromosome present: X and Y, or Z and W. All are hemizygous in the
+/// heterogametic sex, so CN<2 on any of them is dosage, not a somatic deletion.
+/// Bucketing only the primary left chrY counted as an autosomal deletion — invisible
+/// on mouse, whose chrY sits on the -5 floor, but wrong for a male human sample.
+fn sex_chromosomes(order: &[&str]) -> Vec<String> {
+    let upper: Vec<String> = order.iter().map(|n| body(n).to_ascii_uppercase()).collect();
+    let roman_mode = upper
+        .iter()
+        .any(|b| matches!(b.as_str(), "XI" | "XII" | "XIII" | "XIV" | "XV" | "XVI"));
+    let zw = upper.iter().any(|b| b == "Z");
+    order
+        .iter()
+        .filter(|n| {
+            let b = body(n).to_ascii_uppercase();
+            if zw {
+                b == "Z" || b == "W"
+            } else if roman_mode {
+                false
+            } else {
+                b == "X" || b == "Y"
+            }
+        })
+        .map(|n| (*n).to_string())
+        .collect()
+}
+
 /// The hemizygous sex chromosome: X in XY systems, Z in ZW. None where there is
 /// none — yeast's chrX is chromosome 10, and bucketing it as a sex chromosome would
 /// move a sixteenth of that genome out of the deletion counts.
@@ -305,8 +331,18 @@ pub fn generate(
         Vec::new()
     };
 
-    // run_summary.json (optional) — RunSummary derives Deserialize.
-    let summary_path = dir.join("run_summary.json");
+    // `<stem>.run_summary.json` belongs to this profile; the bare name is what runs
+    // before v0.7.1 wrote and is shared by every sample in the directory, so it is
+    // the fallback. Preferring it would hand this profile another sample's metadata
+    // and chromosome lengths. Same order as the Plotly engine.
+    let summary_path = {
+        let per_sample = dir.join(format!("{stem}.run_summary.json"));
+        if per_sample.exists() {
+            per_sample
+        } else {
+            dir.join("run_summary.json")
+        }
+    };
     let summary: Option<serde_json::Value> = fs::read_to_string(&summary_path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok());
@@ -437,9 +473,14 @@ pub fn generate(
             .unwrap_or(0)
     };
     let sex_chrom: Option<String> = primary_sex_chromosome(&order);
-    let sex_legend = match &sex_chrom {
-        Some(c) => format!("{c} at CN&lt;2"),
-        None => "sex chromosome at CN&lt;2".to_string(),
+    let sex_set: std::collections::HashSet<String> = sex_chromosomes(&order).into_iter().collect();
+    let sex_legend = {
+        let names = sex_chromosomes(&order);
+        if names.is_empty() {
+            "sex chromosome at CN&lt;2".to_string()
+        } else {
+            format!("{} at CN&lt;2", names.join(", "))
+        }
     };
 
     // Which chromosomes are actually present, in canonical order → x offsets.
@@ -505,7 +546,7 @@ pub fn generate(
         }
         let len = s.end.saturating_sub(s.start);
         let cn = s.cn_state;
-        if sex_chrom.as_deref() == Some(c.as_str()) && cn < 2 {
+        if sex_set.contains(c.as_str()) && cn < 2 {
             bp[2] += len;
         } else if cn == 0 {
             bp[0] += len;
@@ -987,6 +1028,19 @@ mod tests {
             super::primary_sex_chromosome(&refs).as_deref(),
             Some("chrZ")
         );
+    }
+
+    #[test]
+    fn every_sex_chromosome_is_bucketed_not_just_the_primary() {
+        // chrY is hemizygous just as chrX is; counting it as an autosomal deletion
+        // mis-scored 8.1% of a male human profile.
+        let human = ["chr1", "chr2", "chrX", "chrY"];
+        assert_eq!(super::sex_chromosomes(&human), vec!["chrX", "chrY"]);
+        let bird = ["chr1", "chrZ", "chrW"];
+        assert_eq!(super::sex_chromosomes(&bird), vec!["chrZ", "chrW"]);
+        // Yeast has neither — chrX there is chromosome 10.
+        let yeast = ["chrI", "chrX", "chrXI", "chrXVI"];
+        assert!(super::sex_chromosomes(&yeast).is_empty());
     }
 
     #[test]
