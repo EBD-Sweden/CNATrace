@@ -2,6 +2,13 @@
 
 ## Unreleased (v0.7.1)
 
+**A report without the bin layer now says so.** When `<sample>.cn_bins.tsv` is not
+beside the profile, the report shows segment calls only — the step line is still there,
+so it looks complete, and nothing said otherwise. It now carries a note naming the file
+it looked for. Both engines. The bin scatter is how you judge whether a segment sits on
+tight data or on noise, so its silent absence was the same shape as the rest of this
+release: an output quietly less than it should be, indistinguishable from the right one.
+
 **Per-bin output is on by default.** `cnunify run` now writes
 `<sample>.cn_bins.tsv` without being asked; `--no-output-bins` opts out and
 `--output-bins` is still accepted. The report's bin-level scatter is the layer that

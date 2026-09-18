@@ -105,6 +105,26 @@ class ModelAndFallbackAgree(unittest.TestCase):
             "implementations of the genome logic have drifted apart",
         )
 
+    def test_a_missing_bin_file_is_stated_not_silent(self):
+        """A segment-only report looks complete; it must say what is absent.
+
+        The bin scatter is how you judge whether a segment sits on tight data or on
+        noise. Without cn_bins.tsv the report simply omits it, with no warning, no
+        greyed legend entry — nothing but a smaller file.
+        """
+        with_bins = self.tmp / "S.cn_bins.tsv"
+        with_bins.write_text(
+            "chrom\tstart\tend\tlog2_ratio\n"
+            + "".join(f"chr1\t{i*50000}\t{(i+1)*50000}\t0.0\n" for i in range(20))
+        )
+        self.assertNotIn("Bin-level detail not shown", self._render_via_binary(),
+                         "the note must not appear when the bins are there")
+
+        with_bins.unlink()
+        html = self._render_via_binary()
+        self.assertIn("Bin-level detail not shown", html)
+        self.assertIn("S.cn_bins.tsv", html, "the note should name the file it looked for")
+
     def test_the_numbers_agree_specifically(self):
         # A failure above is a wall of HTML; these name what actually moved.
         a, b = self._render_via_binary(), self._render_standalone()

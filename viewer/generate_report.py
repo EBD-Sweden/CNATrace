@@ -396,6 +396,9 @@ def main():
         'log2_ratio': float, 'cn_state': int,
     })
 
+    # Named from the profile stem, so the bins that belong to *this* profile are the
+    # ones drawn. A run whose bins were named after something else leaves this
+    # missing, which is what the v0.7.1 rename fixed.
     bins_path = profile_path.parent / profile_path.name.replace('.cn_profile.tsv', '.cn_bins.tsv')
     bins = []
     if bins_path.exists():
@@ -532,6 +535,7 @@ def main():
         chrom_order=chrom_order,
         chrom_sizes=chrom_sizes,
         plotlyjs=plotlyjs,
+        bins_path=bins_path,
     )
     if plotlyjs == 'directory':
         # plotly emits <script src="plotly.min.js"> but does not write it, so a
@@ -704,7 +708,7 @@ def build_genome_plot(segments, bins, chrom_order, chrom_sizes, plotlyjs=True):
 def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
                chrx_loss_pct, chrx_frac, is_mouse, summary, chrom_order, chrom_sizes,
                species_src='', plotlyjs=True, assembly='', sex_chrom=None,
-               sex_chroms_ordered=(),
+               sex_chroms_ordered=(), bins_path=None,
                excluded_pct=0.0):
 
     genome_plot_html = build_genome_plot(segments, bins, chrom_order, chrom_sizes, plotlyjs)
@@ -782,6 +786,17 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
     # excluded and that is fine, but on some genomes real sequence is excluded too
     # (bird microchromosomes fall under the size cut), and that should be visible
     # rather than silently shrinking the percentages.
+    # A report without the bin layer looks complete — the segment line is still
+    # there — so say it plainly. Bin-level scatter is how you judge whether a segment
+    # sits on tight data or noise, and whether a boundary is real.
+    if not bins:
+        _missing = bins_path.name if bins_path is not None else '<sample>.cn_bins.tsv'
+        _notes.append(
+            f'<b>Bin-level detail not shown</b>: <code>{escape(_missing)}</code> was not found '
+            f'beside this profile, so the plot shows segment calls only and the scatter they '
+            f'were derived from is absent. Re-run without <code>--no-output-bins</code> to '
+            f'include it (per-bin output is on by default from v0.7.1).'
+        )
     if excluded_pct >= 2.0:
         _notes.append(
             f'<b>Coverage</b>: {excluded_pct:.1f}% of the assembly is not drawn here and '

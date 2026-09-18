@@ -306,6 +306,16 @@ pub fn generate(
         ));
     }
     let mut notes = String::new();
+    // A report without the bin layer looks complete — the segment line is still
+    // there — so say so. Same note as the Plotly engine.
+    if bins.is_empty() {
+        notes.push_str(&format!(
+            "<div class=\"cn-note\">ⓘ <b>Bin-level detail not shown</b>: <code>{stem}.cn_bins.tsv</code> \
+             was not found beside this profile, so the plot shows segment calls only and the \
+             scatter they were derived from is absent. Re-run without <code>--no-output-bins</code> \
+             to include it (per-bin output is on by default from v0.7.1).</div>"
+        ));
+    }
     if chrx_loss > 5.0 {
         // Describe, do not diagnose. A single X and a real deletion look identical
         // in copy number alone; sex is not inferred from the data.
