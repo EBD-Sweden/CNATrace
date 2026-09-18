@@ -2,6 +2,17 @@
 
 ## Unreleased (v0.7.1)
 
+**`--engine rust` brought to parity.** Every assembly fix in this release landed in the
+Plotly engine first; the canvas engine kept its own two size tables and ignored recorded
+chromosome lengths, so it still drew hg19 on hg38 lengths (a fully diploid hg19 profile
+read **CN=2 = 100.24%**), had no mm9, could not render any other genome at all, and
+matched the literal `chrX` for sex-chromosome hemizygosity. It now resolves the assembly
+the same way — recorded lengths first, then a named build (hg38/hg19/mm10/mm9), else
+stop — applies the same name+length selection and ordering, and uses the same resolved
+sex chromosome. Verified: hg19 100.00%, rat renders from recorded lengths, the real 25 kb
+CD16 profile unchanged at 54.68%.
+
+
 **Fixed: chromosomes were dropped on any genome that does not number them.** The rule
 for "is this a chromosome" was `chr` + digits, or X/Y/M, applied when recording *and*
 when plotting. Surveyed against 26 real assemblies (UCSC goldenPath + Ensembl REST,
