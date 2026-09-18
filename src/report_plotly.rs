@@ -391,7 +391,10 @@ fn write_model(profile: &Path, genome: Option<&str>, to: &Path) -> Result<()> {
     // Same lookup order as the renderers: <stem>.run_summary.json belongs to this
     // profile, the bare name is the shared pre-v0.7.1 fallback.
     let dir = profile.parent().unwrap_or(Path::new("."));
-    let fname = profile.file_name().and_then(|s| s.to_str()).unwrap_or("sample");
+    let fname = profile
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("sample");
     let stem = fname
         .strip_suffix(".cn_profile.tsv")
         .or_else(|| fname.strip_suffix(".tsv"))
