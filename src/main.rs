@@ -294,11 +294,19 @@ enum Commands {
         /// best preserved (--segmenter hmm only).
         #[arg(long, default_value = "0.999")]
         hmm_self_trans: f64,
-        /// Also write per-bin GC-corrected log2 ratios to
-        /// <output-dir>/<sample_id>.cn_bins.tsv (sibling of cn_profile.tsv).
-        /// The default cn_profile.tsv is segment-level only.
+        /// Accepted for compatibility; per-bin output is on by default since
+        /// v0.7.1. Use --no-output-bins to turn it off.
         #[arg(long)]
         output_bins: bool,
+        /// Skip <sample_id>.cn_bins.tsv, the per-bin GC-corrected log2 ratios.
+        ///
+        /// Bins are written by default because the report's bin-level scatter is the
+        /// layer that shows what the segments were drawn from, and a report rendered
+        /// without it silently loses that track. The cost is real but bounded: 4.6 MB
+        /// for a 25 kb WGS sample (109,268 bins). Turn it off for large sweeps where
+        /// only the segment calls matter.
+        #[arg(long)]
+        no_output_bins: bool,
     },
 
     /// Step 1 – count reads per genomic bin
@@ -592,6 +600,7 @@ fn main() -> Result<()> {
             hmm_iters,
             hmm_self_trans,
             output_bins,
+            no_output_bins,
         } => {
             ensure_positive_bin_size(bin_size)?;
             // Resolve GC method: explicit --gc-method wins; otherwise auto-select per --assay.
@@ -775,7 +784,9 @@ timepoints for CN inference and interpret results with caution."
             // OLINEU_WGS_bicro-CD16.cn_bins.tsv) and `cnunify report` — which
             // looks for <profile stem>.cn_bins.tsv — silently dropped the bins
             // track with no warning.
-            if output_bins {
+            // On by default; --output-bins is still accepted and means the same.
+            let _ = output_bins;
+            if !no_output_bins {
                 let bins_stem = profile_path
                     .file_name()
                     .map(|s| s.to_string_lossy().to_string())

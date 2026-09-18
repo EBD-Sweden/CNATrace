@@ -276,6 +276,10 @@ plausible-looking but wrong figure — on a real mm10 sample, rendering it as hu
 CN=2 from 54.7% to 48.3% and left 11.7% of the plot blank. Only human and mouse are
 supported; a declared assembly the coordinates do not fit is flagged in the report.
 
+**Bin-level detail.** `cnunify run` writes `<sample>.cn_bins.tsv` by default and the report
+picks it up automatically, giving the per-bin scatter under the segment calls. Pass
+`--no-output-bins` to skip it — the report then shows segments only, without saying so.
+
 **File size.** Each report embeds plotly.js (~4.7 MB) so it works offline and survives being
 sent on its own. For a whole cohort in one directory, `--plotlyjs directory` writes
 `plotly.min.js` once beside the reports and shrinks each to ~34 kB — 50 samples go from

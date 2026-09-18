@@ -570,3 +570,55 @@ fn two_runs_in_one_output_dir_keep_separate_metadata() {
         assert!(out.join(format!("{sample}.cn_profile.tsv")).exists());
     }
 }
+
+/// Per-bin output is on by default since v0.7.1.
+///
+/// The report's bin scatter is the layer that shows what the segments were drawn
+/// from, and it is simply missing when cn_bins.tsv was not written — the report does
+/// not and cannot say so. Defaulting it on costs 4.6 MB for a 25 kb WGS sample.
+#[test]
+fn per_bin_output_is_on_by_default_and_can_be_turned_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let fa = dir.path().join("mini.fa");
+    fs::write(&fa, ">chr1\nACGTACGTACGTACGTACGT\n").unwrap();
+
+    for (sample, extra, want_bins) in [
+        ("on_by_default", None, true),
+        ("opted_out", Some("--no-output-bins"), false),
+        ("legacy_flag", Some("--output-bins"), true),
+    ] {
+        let cool = build_minimal_cool_file(false);
+        let out = dir.path().join(sample);
+        let mut cmd = Command::cargo_bin("cnunify").unwrap();
+        cmd.args([
+            "run",
+            "--cool",
+            cool.path().to_str().unwrap(),
+            "--fasta",
+            fa.to_str().unwrap(),
+            "--bin-size",
+            "50",
+            "--gc-method",
+            "none",
+            "--sample-id",
+            sample,
+            "--assay",
+            "HiC",
+            "--reference",
+            "hg38",
+            "--output-dir",
+            out.to_str().unwrap(),
+        ]);
+        if let Some(f) = extra {
+            cmd.arg(f);
+        }
+        cmd.assert().success();
+
+        let bins = out.join(format!("{sample}.cn_bins.tsv"));
+        assert_eq!(
+            bins.exists(),
+            want_bins,
+            "{sample}: cn_bins.tsv presence should be {want_bins}"
+        );
+    }
+}

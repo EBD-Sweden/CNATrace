@@ -2,6 +2,14 @@
 
 ## Unreleased (v0.7.1)
 
+**Per-bin output is on by default.** `cnunify run` now writes
+`<sample>.cn_bins.tsv` without being asked; `--no-output-bins` opts out and
+`--output-bins` is still accepted. The report's bin-level scatter is the layer that
+shows what the segments were drawn from, and a report rendered without that file is
+simply missing it — nothing in the report says so. Cost is bounded: 4.6 MB for a 25 kb
+WGS sample (109,268 bins).
+
+
 **chrY is a sex chromosome too.** The bucket separating sex-chromosome dosage from
 somatic deletions matched only the *primary* sex chromosome, so CN<2 on chrY — normal
 hemizygosity in a male sample — was counted as an autosomal deletion. Invisible on mouse,
