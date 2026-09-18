@@ -10,260 +10,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
+
 use serde_json::json;
 
 use crate::io::{self, CnCall, CorrectedBin};
 
 // Standard chromosomes + sizes. Species chosen from the run's reference field.
-const HUMAN: &[(&str, u64)] = &[
-    ("chr1", 248956422),
-    ("chr2", 242193529),
-    ("chr3", 198295559),
-    ("chr4", 190214555),
-    ("chr5", 181538259),
-    ("chr6", 170805979),
-    ("chr7", 159345973),
-    ("chr8", 145138636),
-    ("chr9", 138394717),
-    ("chr10", 133797422),
-    ("chr11", 135086622),
-    ("chr12", 133275309),
-    ("chr13", 114364328),
-    ("chr14", 107043718),
-    ("chr15", 101991189),
-    ("chr16", 90338345),
-    ("chr17", 83257441),
-    ("chr18", 80373285),
-    ("chr19", 58617616),
-    ("chr20", 64444167),
-    ("chr21", 46709983),
-    ("chr22", 50818468),
-    ("chrX", 156040895),
-    ("chrY", 57227415),
-];
-
-/// Sequences that are demonstrably not chromosomes. Small on purpose: the length
-/// test below does the rest, because scaffold naming has no consistent shape across
-/// sources — Ensembl names Drosophila scaffolds with bare digits.
-fn is_scaffold_name(n: &str) -> bool {
-    let l = n.to_ascii_lowercase();
-    l.ends_with("_random")
-        || l.starts_with("chrun")
-        || l == "un"
-        || l.ends_with("_alt")
-        || l.ends_with("_fix")
-        || l.starts_with("hla-")
-        || l.contains("scaffold")
-        || l.contains("contig")
-        || l == "chrebv"
-        || l.contains("unmapped")
-        || (l.starts_with("chr") && l.contains("_hap"))
-}
-
-fn body(n: &str) -> &str {
-    n.strip_prefix("chr")
-        .or_else(|| n.strip_prefix("CHR"))
-        .unwrap_or(n)
-}
-
-fn is_organelle(n: &str) -> bool {
-    matches!(
-        body(n).to_ascii_uppercase().as_str(),
-        "M" | "MT" | "MITO" | "PT" | "PLTD" | "CHLOROPLAST"
-    )
-}
-
-fn roman_value(b: &str) -> Option<u32> {
-    Some(match b.to_ascii_uppercase().as_str() {
-        "I" => 1,
-        "II" => 2,
-        "III" => 3,
-        "IV" => 4,
-        "V" => 5,
-        "VI" => 6,
-        "VII" => 7,
-        "VIII" => 8,
-        "IX" => 9,
-        "X" => 10,
-        "XI" => 11,
-        "XII" => 12,
-        "XIII" => 13,
-        "XIV" => 14,
-        "XV" => 15,
-        "XVI" => 16,
-        _ => return None,
-    })
-}
-
-/// Sequences the genome panel draws, in order. Mirrors `plot_chromosomes` in
-/// viewer/generate_report.py — see notes/ISSUE-chromosome-naming.md for the survey
-/// that fixed the 0.5% threshold.
-fn plot_chromosomes(all: &[(String, u64)]) -> Vec<(String, u64)> {
-    let biggest = all.iter().map(|(_, l)| *l).max().unwrap_or(0);
-    let mut keep: Vec<(String, u64)> = all
-        .iter()
-        .filter(|(n, l)| {
-            !is_scaffold_name(n) && !is_organelle(n) && *l as f64 >= biggest as f64 * 0.005
-        })
-        .cloned()
-        .collect();
-    let roman_mode = keep.iter().any(|(n, _)| {
-        matches!(
-            body(n).to_ascii_uppercase().as_str(),
-            "XI" | "XII" | "XIII" | "XIV" | "XV" | "XVI"
-        )
-    });
-    keep.sort_by_key(|(n, _)| sort_key(n, roman_mode));
-    keep
-}
-
-/// (class, number, suffix): numbered and roman chromosomes first, then sex
-/// chromosomes, then anything else.
-fn sort_key(n: &str, roman_mode: bool) -> (u8, u32, String) {
-    let b = body(n).to_ascii_uppercase();
-    if roman_mode {
-        if let Some(v) = roman_value(&b) {
-            return (0, v, String::new());
-        }
-    } else if matches!(b.as_str(), "I" | "II" | "III" | "IV" | "V") {
-        return (0, roman_value(&b).unwrap_or(0), String::new());
-    }
-    let digits: String = b.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if !digits.is_empty() {
-        let suffix: String = b.chars().skip(digits.len()).collect();
-        if suffix.chars().all(|c| c.is_ascii_alphabetic()) {
-            return (0, digits.parse().unwrap_or(0), suffix);
-        }
-    }
-    if let Some(i) = ["X", "Y", "Z", "W"].iter().position(|s| *s == b) {
-        return (1, i as u32, String::new());
-    }
-    (2, 0, b)
-}
-
-/// Every sex chromosome present: X and Y, or Z and W. All are hemizygous in the
-/// heterogametic sex, so CN<2 on any of them is dosage, not a somatic deletion.
-/// Bucketing only the primary left chrY counted as an autosomal deletion — invisible
-/// on mouse, whose chrY sits on the -5 floor, but wrong for a male human sample.
-fn sex_chromosomes(order: &[&str]) -> Vec<String> {
-    let upper: Vec<String> = order.iter().map(|n| body(n).to_ascii_uppercase()).collect();
-    let roman_mode = upper
-        .iter()
-        .any(|b| matches!(b.as_str(), "XI" | "XII" | "XIII" | "XIV" | "XV" | "XVI"));
-    let zw = upper.iter().any(|b| b == "Z");
-    order
-        .iter()
-        .filter(|n| {
-            let b = body(n).to_ascii_uppercase();
-            if zw {
-                b == "Z" || b == "W"
-            } else if roman_mode {
-                false
-            } else {
-                b == "X" || b == "Y"
-            }
-        })
-        .map(|n| (*n).to_string())
-        .collect()
-}
-
-/// The hemizygous sex chromosome: X in XY systems, Z in ZW. None where there is
-/// none — yeast's chrX is chromosome 10, and bucketing it as a sex chromosome would
-/// move a sixteenth of that genome out of the deletion counts.
-fn primary_sex_chromosome(order: &[&str]) -> Option<String> {
-    let roman_mode = order.iter().any(|n| {
-        matches!(
-            body(n).to_ascii_uppercase().as_str(),
-            "XI" | "XII" | "XIII" | "XIV" | "XV" | "XVI"
-        )
-    });
-    if !roman_mode {
-        if let Some(x) = order.iter().find(|n| body(n).eq_ignore_ascii_case("X")) {
-            return Some((*x).to_string());
-        }
-    }
-    order
-        .iter()
-        .find(|n| body(n).eq_ignore_ascii_case("Z"))
-        .map(|n| (*n).to_string())
-}
-
-const HG19: &[(&str, u64)] = &[
-    ("chr1", 249250621),
-    ("chr2", 243199373),
-    ("chr3", 198022430),
-    ("chr4", 191154276),
-    ("chr5", 180915260),
-    ("chr6", 171115067),
-    ("chr7", 159138663),
-    ("chr8", 146364022),
-    ("chr9", 141213431),
-    ("chr10", 135534747),
-    ("chr11", 135006516),
-    ("chr12", 133851895),
-    ("chr13", 115169878),
-    ("chr14", 107349540),
-    ("chr15", 102531392),
-    ("chr16", 90354753),
-    ("chr17", 81195210),
-    ("chr18", 78077248),
-    ("chr19", 59128983),
-    ("chr20", 63025520),
-    ("chr21", 48129895),
-    ("chr22", 51304566),
-    ("chrX", 155270560),
-    ("chrY", 59373566),
-];
-
-const MM9: &[(&str, u64)] = &[
-    ("chr1", 197195432),
-    ("chr2", 181748087),
-    ("chr3", 159599783),
-    ("chr4", 155630120),
-    ("chr5", 152537259),
-    ("chr6", 149517037),
-    ("chr7", 152524553),
-    ("chr8", 131738871),
-    ("chr9", 124076172),
-    ("chr10", 129993255),
-    ("chr11", 121843856),
-    ("chr12", 121257530),
-    ("chr13", 120284312),
-    ("chr14", 125194864),
-    ("chr15", 103494974),
-    ("chr16", 98319150),
-    ("chr17", 95272651),
-    ("chr18", 90772031),
-    ("chr19", 61342430),
-    ("chrX", 166650296),
-    ("chrY", 15902555),
-];
-
-const MOUSE: &[(&str, u64)] = &[
-    ("chr1", 195471971),
-    ("chr2", 182113224),
-    ("chr3", 160039680),
-    ("chr4", 156508116),
-    ("chr5", 151834684),
-    ("chr6", 149736546),
-    ("chr7", 145441459),
-    ("chr8", 129401213),
-    ("chr9", 124595110),
-    ("chr10", 130694993),
-    ("chr11", 122082543),
-    ("chr12", 120129022),
-    ("chr13", 120421639),
-    ("chr14", 124902244),
-    ("chr15", 104043685),
-    ("chr16", 98207768),
-    ("chr17", 94987271),
-    ("chr18", 90702639),
-    ("chr19", 61431566),
-    ("chrX", 171031299),
-    ("chrY", 91744698),
-];
-
 fn norm_chrom(c: &str) -> String {
     if c.starts_with("chr") {
         c.to_string()
@@ -389,81 +142,23 @@ pub fn generate(
         })
         .unwrap_or_default();
 
-    // Resolve to a *build*, not a species: hg19 and hg38 differ by up to 2.8 Mb on
-    // chr9, mm9 and mm10 by 1.7 Mb on chr1, so a boolean loses real coordinates.
-    // Bare "human"/"mouse" name a species and are refused for the same reason.
-    let assembly: String = if !recorded.is_empty() && genome_opt.is_none() {
-        let r = sstr("reference");
-        if r.is_empty() {
-            "recorded lengths".to_string()
-        } else {
-            r
-        }
-    } else {
-        match genome_opt {
-            Some(g) => {
-                let g = g.to_ascii_lowercase();
-                if ["mm10", "grcm38"].contains(&g.as_str()) {
-                    "mm10".to_string()
-                } else if g == "mm9" {
-                    "mm9".to_string()
-                } else if ["hg38", "grch38"].contains(&g.as_str()) {
-                    "hg38".to_string()
-                } else if ["hg19", "grch37", "hs37", "b37"].contains(&g.as_str()) {
-                    "hg19".to_string()
-                } else {
-                    bail!(
-                        "unsupported --genome '{g}'. Only mouse (mm10/mm9) and human \
-                     (hg38/hg19) are supported."
-                    );
-                }
-            }
-            None => {
-                let refhint = format!("{} {}", sstr("reference"), sstr("fasta"));
-                if refhint.contains("mm9") {
-                    "mm9".to_string()
-                } else if ["mm10", "GRCm"].iter().any(|k| refhint.contains(k)) {
-                    "mm10".to_string()
-                } else if ["hg19", "GRCh37", "hs37", "b37"]
-                    .iter()
-                    .any(|k| refhint.contains(k))
-                {
-                    "hg19".to_string()
-                } else if ["hg38", "GRCh38"].iter().any(|k| refhint.contains(k)) {
-                    "hg38".to_string()
-                } else {
-                    bail!(
-                    "cannot determine the genome for this profile.\n\
-                     \x20 The report needs the assembly to lay out chromosomes and to compute CN\n\
-                     \x20 percentages. It is not inferred from chromosome names: rat has chr1-20 and\n\
-                     \x20 would read as human, and a wrong assembly yields a plausible-looking but\n\
-                     \x20 incorrect figure rather than an obvious error.\n\
-                     \x20 Either:\n\
-                     \x20   - re-run so run_summary.json records it:  cnunify run --reference mm10 ...\n\
-                     \x20   - or state it here:  cnunify report --profile <profile.tsv> --genome mm10\n\
-                     \x20 Supported: mm10, mm9 (mouse); hg38, hg19 (human)."
-                );
-                }
-            }
-        }
-    };
-    // Lengths recorded by the run are authoritative and cover any genome; a built-in
-    // table is the fallback for profiles from before they were recorded. Without
-    // this the canvas engine drew hg19 on hg38 lengths — a fully diploid hg19
-    // profile read CN=2 = 100.24% — and could not render a non-human/mouse genome at
-    // all. Matches the Plotly engine, which resolves the same way.
+    // Every genome judgement — assembly, which sequences are chromosomes, their
+    // order, which are sex chromosomes, and the CN buckets — is made once in
+    // render_model and shared with the Plotly engine. This used to be a second
+    // implementation, and it drifted three times in this release alone.
+    let model = crate::render_model::build(
+        &segments,
+        &recorded,
+        &format!("{} {}", sstr("reference"), sstr("fasta")),
+        genome_opt,
+    )?;
+    let assembly = model.assembly.clone();
     let is_mouse = assembly.starts_with("mm");
-    let table: &[(&str, u64)] = match assembly.as_str() {
-        "mm10" => MOUSE,
-        "mm9" => MM9,
-        "hg19" => HG19,
-        _ => HUMAN,
-    };
-    let owned: Vec<(String, u64)> = if recorded.is_empty() {
-        table.iter().map(|(c, n)| (c.to_string(), *n)).collect()
-    } else {
-        plot_chromosomes(&recorded)
-    };
+    let owned: Vec<(String, u64)> = model
+        .chromosomes
+        .iter()
+        .map(|c| (c.name.clone(), c.length))
+        .collect();
     let order: Vec<&str> = owned.iter().map(|(c, _)| c.as_str()).collect();
     let sizes = |c: &str| {
         owned
@@ -472,10 +167,12 @@ pub fn generate(
             .map(|(_, s)| *s)
             .unwrap_or(0)
     };
-    let sex_chrom: Option<String> = primary_sex_chromosome(&order);
-    let sex_set: std::collections::HashSet<String> = sex_chromosomes(&order).into_iter().collect();
+    let sex_chrom: Option<String> = model.primary_sex_chromosome.clone();
+    for w in &model.warnings {
+        eprintln!("WARNING: {w}");
+    }
     let sex_legend = {
-        let names = sex_chromosomes(&order);
+        let names = model.sex_chromosomes.clone();
         if names.is_empty() {
             "sex chromosome at CN&lt;2".to_string()
         } else {
@@ -535,45 +232,8 @@ pub fn generate(
     // Leave headroom so the no-coverage floor line is visible instead of clipped.
     let y_min = if has_sentinel { y_min.min(-5.2) } else { y_min };
 
-    // ── coverage-by-CN-state (length-weighted % of reference) ──
-    // buckets: 0 hom-del, 1 del, 2 chrX hemizygosity, 3 normal, 4 gain, 5 amp, 6 uncalled
-    let std_set: std::collections::HashSet<&str> = order.iter().copied().collect();
-    let mut bp = [0u64; 7];
-    for s in &segments {
-        let c = norm_chrom(&s.chrom);
-        if !std_set.contains(c.as_str()) || s.log2_ratio < -3.5 {
-            continue;
-        }
-        let len = s.end.saturating_sub(s.start);
-        let cn = s.cn_state;
-        if sex_set.contains(c.as_str()) && cn < 2 {
-            bp[2] += len;
-        } else if cn == 0 {
-            bp[0] += len;
-        } else if cn == 1 {
-            bp[1] += len;
-        } else if cn == 2 {
-            bp[3] += len;
-        } else if cn <= 4 {
-            bp[4] += len;
-        } else {
-            bp[5] += len;
-        }
-    }
-    let ref_total: u64 = order.iter().map(|c| sizes(c)).sum();
-    let callable: u64 = bp.iter().sum();
-    let uncalled = ref_total.saturating_sub(callable);
-    let ref_base = ref_total.max(1) as f64;
-    let pct = |v: u64| v as f64 / ref_base * 100.0;
-    let cn_dist = [
-        pct(bp[0]),
-        pct(bp[1]),
-        pct(bp[2]),
-        pct(bp[3]),
-        pct(bp[4]),
-        pct(bp[5]),
-        pct(uncalled),
-    ];
+    // ── coverage-by-CN-state, computed once in render_model ──
+    let cn_dist = model.cn_pct;
     let chrx_loss = cn_dist[2];
 
     // ── data payload for the canvas renderer ──
@@ -958,7 +618,7 @@ mod tests {
             ("chrM".to_string(), 19_524),
             ("211000022278279".to_string(), 12_714),
         ];
-        let got: Vec<String> = super::plot_chromosomes(&fly)
+        let got: Vec<String> = crate::genome::plot_chromosomes(&fly)
             .into_iter()
             .map(|(n, _)| n)
             .collect();
@@ -979,14 +639,14 @@ mod tests {
         .iter()
         .map(|(n, l)| (n.to_string(), *l))
         .collect();
-        let order: Vec<String> = super::plot_chromosomes(&yeast)
+        let order: Vec<String> = crate::genome::plot_chromosomes(&yeast)
             .into_iter()
             .map(|(n, _)| n)
             .collect();
         assert_eq!(order, ["chrI", "chrII", "chrIX", "chrX", "chrXI", "chrXVI"]);
         let refs: Vec<&str> = order.iter().map(|s| s.as_str()).collect();
         assert_eq!(
-            super::primary_sex_chromosome(&refs),
+            crate::genome::primary_sex_chromosome(&refs),
             None,
             "yeast chrX is chromosome 10"
         );
@@ -999,14 +659,14 @@ mod tests {
         .iter()
         .map(|(n, l)| (n.to_string(), *l))
         .collect();
-        let order: Vec<String> = super::plot_chromosomes(&worm)
+        let order: Vec<String> = crate::genome::plot_chromosomes(&worm)
             .into_iter()
             .map(|(n, _)| n)
             .collect();
         assert_eq!(order.last().unwrap(), "chrX");
         let refs: Vec<&str> = order.iter().map(|s| s.as_str()).collect();
         assert_eq!(
-            super::primary_sex_chromosome(&refs).as_deref(),
+            crate::genome::primary_sex_chromosome(&refs).as_deref(),
             Some("chrX")
         );
 
@@ -1019,13 +679,13 @@ mod tests {
         .iter()
         .map(|(n, l)| (n.to_string(), *l))
         .collect();
-        let order: Vec<String> = super::plot_chromosomes(&bird)
+        let order: Vec<String> = crate::genome::plot_chromosomes(&bird)
             .into_iter()
             .map(|(n, _)| n)
             .collect();
         let refs: Vec<&str> = order.iter().map(|s| s.as_str()).collect();
         assert_eq!(
-            super::primary_sex_chromosome(&refs).as_deref(),
+            crate::genome::primary_sex_chromosome(&refs).as_deref(),
             Some("chrZ")
         );
     }
@@ -1035,22 +695,38 @@ mod tests {
         // chrY is hemizygous just as chrX is; counting it as an autosomal deletion
         // mis-scored 8.1% of a male human profile.
         let human = ["chr1", "chr2", "chrX", "chrY"];
-        assert_eq!(super::sex_chromosomes(&human), vec!["chrX", "chrY"]);
+        assert_eq!(crate::genome::sex_chromosomes(&human), vec!["chrX", "chrY"]);
         let bird = ["chr1", "chrZ", "chrW"];
-        assert_eq!(super::sex_chromosomes(&bird), vec!["chrZ", "chrW"]);
+        assert_eq!(crate::genome::sex_chromosomes(&bird), vec!["chrZ", "chrW"]);
         // Yeast has neither — chrX there is chromosome 10.
         let yeast = ["chrI", "chrX", "chrXI", "chrXVI"];
-        assert!(super::sex_chromosomes(&yeast).is_empty());
+        assert!(crate::genome::sex_chromosomes(&yeast).is_empty());
     }
 
     #[test]
     fn hg19_is_not_drawn_on_hg38_lengths() {
-        let hg19_chr1 = super::HG19.iter().find(|(c, _)| *c == "chr1").unwrap().1;
-        let hg38_chr1 = super::HUMAN.iter().find(|(c, _)| *c == "chr1").unwrap().1;
+        let hg19_chr1 = crate::genome::HG19
+            .iter()
+            .find(|(c, _)| *c == "chr1")
+            .unwrap()
+            .1;
+        let hg38_chr1 = crate::genome::HUMAN
+            .iter()
+            .find(|(c, _)| *c == "chr1")
+            .unwrap()
+            .1;
         assert_eq!(hg19_chr1, 249_250_621);
         assert_ne!(hg19_chr1, hg38_chr1);
-        let mm9_chr1 = super::MM9.iter().find(|(c, _)| *c == "chr1").unwrap().1;
-        let mm10_chr1 = super::MOUSE.iter().find(|(c, _)| *c == "chr1").unwrap().1;
+        let mm9_chr1 = crate::genome::MM9
+            .iter()
+            .find(|(c, _)| *c == "chr1")
+            .unwrap()
+            .1;
+        let mm10_chr1 = crate::genome::MOUSE
+            .iter()
+            .find(|(c, _)| *c == "chr1")
+            .unwrap()
+            .1;
         assert_ne!(mm9_chr1, mm10_chr1);
     }
 
