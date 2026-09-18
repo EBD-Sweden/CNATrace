@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased (v0.7.2)
+
+Collecting fixes; not released. Builds from this tree report `0.7.2-dev` so they
+cannot claim a released version they do not match.
+
+**Fixed: the Genome row showed the fasta path.** A report resolved from recorded
+lengths read `Genome: chm13v2.0 /ref/chm13v2.0.fa` — the render model matched a build
+against `"<reference> <fasta>"` so either could identify it, then used that whole
+string as the label. Present in released v0.7.1; cosmetic, the lengths and every
+number were correct. Human and mouse never showed it, because their label comes from
+a matched build name rather than the hint.
+
+**Fixed: the Plotly path printed each warning twice**, once when writing the render
+model and once when the renderer read it back.
+
+**T2T-CHM13 is now covered by tests.** It had never been tried, and it is the case
+that proves the design: human, no built-in table covers it, and it differs from hg38
+by up to 12.2 Mb on chr9 (+29 Mb genome-wide). Recorded lengths render it at 100.00%;
+a bare `chm13v2.0` is refused rather than falling back to hg38; and a fasta path that
+merely contains `GRCh38` does infer hg38 — substring matching is all a name gives —
+but the coordinates overrun and the mismatch is flagged rather than hidden.
+
+### Known, not yet fixed
+
+- **Name inference is substring matching.** A path like
+  `/data/GRCh38_and_T2T/chm13v2.0.fa` matches hg38. Caught by the fit check and shown
+  as `[ASSEMBLY MISMATCH]`, but the report still renders. Only affects profiles with
+  no recorded `chrom_lengths`, i.e. runs from before v0.7.1.
+- **The model/fallback agreement test covers mm10 only.** Both implementations are
+  unit-tested separately across the four builds and the exotic genomes; what is thin
+  is the end-to-end check that they agree. See `notes/ISSUE-chromosome-naming.md`.
+- **Chicken microchromosomes** fall below the 0.5% size cut, so a bird genome loses
+  ~1.5% of its length from the CN denominator.
+
+
 ## v0.7.1 — 2026-09-18
 
 **One implementation of the genome logic, shared by both report engines.** Which

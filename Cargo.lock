@@ -255,7 +255,7 @@ dependencies = [
 
 [[package]]
 name = "cnunify"
-version = "0.7.1"
+version = "0.7.2-dev"
 dependencies = [
  "anyhow",
  "assert_cmd",
