@@ -63,8 +63,10 @@ pub struct RunSummary {
     /// summaries written before v0.7.1.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub chrom_lengths: std::collections::BTreeMap<String, u64>,
-    /// How many non-canonical contigs (scaffolds, decoys, alts) the reference had.
-    /// Recorded as a count because some references carry thousands.
+    /// How many contigs were left out of `chrom_lengths` because the reference had
+    /// more than the cap. 0 for every normal reference — the largest surveyed
+    /// (bosTau9, 2211 contigs) is well under it. Scaffolds are *not* filtered here;
+    /// deciding what counts as a chromosome belongs to the report.
     #[serde(default)]
     pub n_other_contigs: usize,
     pub sample_id: String,

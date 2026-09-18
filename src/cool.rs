@@ -18,19 +18,14 @@ pub fn chrom_lengths_from_cool(
     };
     let names = read_string_dataset(&group.dataset("chroms/name")?)?;
     let lengths = read_u64_dataset(&group.dataset("chroms/length")?)?;
-    let mut out = std::collections::BTreeMap::new();
-    let mut others = 0usize;
-    for (n, l) in names.iter().zip(lengths.iter()) {
-        if *l == 0 {
-            continue;
-        }
-        if crate::count::is_canonical_chrom(n) {
-            out.insert(n.clone(), *l);
-        } else {
-            others += 1;
-        }
-    }
-    Ok((out, others))
+    // Same contract as the BAM path: record everything, filter only at display time.
+    let all: Vec<(String, u64)> = names
+        .iter()
+        .zip(lengths.iter())
+        .filter(|(_, l)| **l > 0)
+        .map(|(n, l)| (n.clone(), *l))
+        .collect();
+    Ok(crate::count::cap_contigs(all))
 }
 
 pub fn read_cool_counts(path: &str, target_bin_size: u64) -> Result<Vec<BinCount>> {

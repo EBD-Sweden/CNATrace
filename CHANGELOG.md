@@ -2,6 +2,48 @@
 
 ## Unreleased (v0.7.1)
 
+**Fixed: chromosomes were dropped on any genome that does not number them.** The rule
+for "is this a chromosome" was `chr` + digits, or X/Y/M, applied when recording *and*
+when plotting. Surveyed against 26 real assemblies (UCSC goldenPath + Ensembl REST,
+including plants), it fails in two opposite directions:
+
+- **drops real chromosomes** — wheat `1A`..`7D` and barley `1H`..`7H` (100% of the
+  genome), yeast `I`..`XVI` (94%), C. elegans `I`..`V` (82%), Drosophila
+  `2L/2R/3L/3R` (80%), and `chrZ`/`chrW` in birds;
+- **admits scaffolds** — Ensembl names Drosophila scaffolds with bare digits
+  (`211000022278279`, 12 kb), so it kept 1817 of 1870 sequences on that reference.
+
+Neither a name rule nor a length rule fixes this alone: wheat's unplaced bin `Un` is
+481 Mb, larger than its smallest real chromosome, so only a name test excludes it;
+Ensembl's numeric scaffolds are only caught by length. Both are now applied, and only
+in the viewer.
+
+`cnunify run` now records **every** contig in `chrom_lengths` (1.6 kB of JSON for mm10,
+66 kB for the largest reference surveyed), so the summary describes the coordinate space
+faithfully and the display rule can change without re-running anything. `n_other_contigs`
+now counts only contigs beyond a 5000 cap, which no surveyed reference reaches.
+
+The report plots a sequence when it is not an obvious scaffold by name, is at least 0.5%
+of the largest sequence, and is not an organelle. `chrM` is recorded but never plotted,
+as before. Ordering handles numeric, letter-suffixed (`1A`, `2L`) and roman-numeral
+(`I`..`XVI`) names, with sex chromosomes last.
+
+**`chrX` is no longer a string literal.** The CN bucket that separates sex-chromosome
+hemizygosity from autosomal deletions matched `chrX` exactly, which on a yeast genome
+reclassified **chromosome 10** — roman numeral X — as a sex chromosome, and on a bird
+genome missed `chrZ` entirely. It now uses the resolved sex chromosome: X in XY systems,
+Z in ZW, and none where the assembly has neither. The two cases are told apart by whether
+the assembly also has `XI`..`XVI`; verified against real yeast and C. elegans references,
+which differ exactly here.
+
+The report also states how much of the assembly is excluded from the CN denominator when
+that exceeds 2% — bird microchromosomes fall under the size cut, and that should be
+visible rather than silently shrinking the percentages.
+
+Human and mouse output is unchanged: the real 25 kb CD16 profile still reads CN=2 54.68%,
+uncalled 6.17%, chrX 5.67%.
+
+
 **`run_summary.json` and `run_manifest.tsv` are now named after the sample.** They were
 the only outputs without the sample in their filename, so two runs sharing an
 `--output-dir` silently overwrote each other's — leaving the first sample's profile to

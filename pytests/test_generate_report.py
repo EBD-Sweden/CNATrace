@@ -146,5 +146,101 @@ class GenomeFits(unittest.TestCase):
         self.assertEqual(err.getvalue(), '')
 
 
+
+
+class ChromosomeSelection(unittest.TestCase):
+    """Which sequences get plotted, and in what order.
+
+    Fixtures are real chromosome sets from the survey in
+    notes/ISSUE-chromosome-naming.md (UCSC goldenPath + Ensembl REST). The old rule
+    — `chr` + digits, or X/Y/M — dropped every chromosome of wheat, barley and
+    yeast, five of six in C. elegans, four in Drosophila, and Z/W in birds.
+    """
+
+    # name -> (sizes, expected plotted order)
+    CASES = {
+        'human': (
+            {f'chr{i}': 250_000_000 - i for i in range(1, 23)}
+            | {'chrX': 156_040_895, 'chrY': 57_227_415, 'chrM': 16_569,
+               'chrUn_GL000195v1': 182_896, 'chr1_KI270706v1_random': 175_055},
+            [f'chr{i}' for i in range(1, 23)] + ['chrX', 'chrY'],
+        ),
+        'drosophila': (
+            {'chr2L': 23_513_712, 'chr2R': 25_286_936, 'chr3L': 28_110_227,
+             'chr3R': 32_079_331, 'chr4': 1_348_131, 'chrX': 23_542_271,
+             'chrY': 3_667_352, 'chrM': 19_524, '211000022278279': 12_714},
+            ['chr2L', 'chr2R', 'chr3L', 'chr3R', 'chr4', 'chrX', 'chrY'],
+        ),
+        'yeast': (
+            {f'chr{r}': n for r, n in [
+                ('I', 230_218), ('II', 813_184), ('III', 316_620), ('IV', 1_531_933),
+                ('V', 576_874), ('VI', 270_161), ('VII', 1_090_940), ('VIII', 562_643),
+                ('IX', 439_888), ('X', 745_751), ('XI', 666_816), ('XII', 1_078_177),
+                ('XIII', 924_431), ('XIV', 784_333), ('XV', 1_091_291), ('XVI', 948_066)]}
+            | {'chrM': 85_779},
+            ['chrI', 'chrII', 'chrIII', 'chrIV', 'chrV', 'chrVI', 'chrVII', 'chrVIII',
+             'chrIX', 'chrX', 'chrXI', 'chrXII', 'chrXIII', 'chrXIV', 'chrXV', 'chrXVI'],
+        ),
+        'c_elegans': (
+            {'chrI': 15_072_434, 'chrII': 15_279_421, 'chrIII': 13_783_801,
+             'chrIV': 17_493_829, 'chrV': 20_924_180, 'chrX': 17_718_942,
+             'chrM': 13_794},
+            ['chrI', 'chrII', 'chrIII', 'chrIV', 'chrV', 'chrX'],
+        ),
+        'wheat': (
+            {f'{n}{g}': 700_000_000 for n in range(1, 8) for g in 'ABD'}
+            | {'Un': 481_000_000},
+            [f'{n}{g}' for n in range(1, 8) for g in 'ABD'],
+        ),
+        'barley': (
+            {f'{n}H': 550_000_000 for n in range(1, 8)},
+            [f'{n}H' for n in range(1, 8)],
+        ),
+        'chicken': (
+            {'chr1': 197_608_386, 'chr2': 149_682_049, 'chrZ': 82_529_921,
+             'chrW': 6_813_114, 'chrM': 16_775},
+            ['chr1', 'chr2', 'chrZ', 'chrW'],
+        ),
+    }
+
+    def test_plotted_chromosomes_and_order(self):
+        for name, (sizes, expected) in self.CASES.items():
+            with self.subTest(genome=name):
+                self.assertEqual(gr.plot_chromosomes(sizes), expected)
+
+    def test_organelles_are_recorded_but_never_plotted(self):
+        for name, (sizes, expected) in self.CASES.items():
+            with self.subTest(genome=name):
+                plotted = gr.plot_chromosomes(sizes)
+                self.assertFalse([c for c in plotted if gr._body(c).upper() in gr.ORGANELLES],
+                                 f'{name}: an organelle reached the plot')
+
+    def test_scaffolds_are_excluded_by_name_or_by_length(self):
+        # Ensembl names fly scaffolds with bare digits, so only the length test
+        # catches them; wheat's Un is 481 Mb, so only the name test catches it.
+        self.assertNotIn('211000022278279', gr.plot_chromosomes(self.CASES['drosophila'][0]))
+        self.assertNotIn('Un', gr.plot_chromosomes(self.CASES['wheat'][0]))
+
+    def test_x_is_roman_ten_in_yeast_but_the_sex_chromosome_in_worm(self):
+        # The sharp edge: chrX is chromosome 10 in yeast and the sex chromosome in
+        # C. elegans, and both are real references. Treating yeast's chrX as a sex
+        # chromosome would move a sixteenth of that genome out of the deletion counts.
+        yeast = gr.plot_chromosomes(self.CASES['yeast'][0])
+        worm = gr.plot_chromosomes(self.CASES['c_elegans'][0])
+        self.assertIsNone(gr.primary_sex_chromosome(yeast))
+        self.assertEqual(gr.primary_sex_chromosome(worm), 'chrX')
+        self.assertEqual(yeast.index('chrX'), 9, 'yeast chrX sorts as chromosome 10')
+        self.assertEqual(worm[-1], 'chrX', 'worm chrX sorts last, as a sex chromosome')
+
+    def test_sex_chromosome_is_z_in_birds(self):
+        chicken = gr.plot_chromosomes(self.CASES['chicken'][0])
+        self.assertEqual(gr.primary_sex_chromosome(chicken), 'chrZ')
+
+    def test_human_and_mouse_are_unchanged(self):
+        human = gr.plot_chromosomes(self.CASES['human'][0])
+        self.assertEqual(human, gr.CHROM_ORDER[:-2] + ['chrX', 'chrY'])
+        self.assertEqual(gr.primary_sex_chromosome(human), 'chrX')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

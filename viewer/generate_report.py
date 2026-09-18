@@ -116,7 +116,7 @@ def resolve_genome(summary, cli_genome):
     rec = summary.get('chrom_lengths')
     if isinstance(rec, dict) and rec:
         sizes = {c: int(n) for c, n in rec.items() if int(n) > 0}
-        order = [c for c in canonical_order(sizes)]
+        order = plot_chromosomes(sizes)
         label = summary.get('reference') or 'recorded lengths'
         return order, sizes, label, 'chromosome lengths recorded by the run'
 
@@ -163,58 +163,148 @@ def resolve_genome(summary, cli_genome):
     )
 
 
-def canonical_order(sizes):
-    """chr1..chrN, then chrX, chrY — the chromosomes the genome panel draws.
-
-    Recorded lengths arrive in whatever order the BAM header had, and carry
-    scaffolds we do not plot.
-    """
-    def key(c):
-        body = c[3:] if c.startswith('chr') else c
-        return (0, int(body)) if body.isdigit() else (1, {'X': 0, 'Y': 1}.get(body, 2))
-    return sorted(
-        (c for c in sizes
-         if re.fullmatch(r'chr(\d{1,2}|X|Y)', c if c.startswith('chr') else 'chr' + c)),
-        key=key,
-    )
-
-
 def check_genome_fits(segments, chrom_sizes, label):
-    """Warn if the profile does not fit the chosen size table.
+    """Warn if the profile does not fit the assembly it was resolved to.
 
-    Only human and mouse tables exist. Any other genome will be forced onto one of
-    them — e.g. rat (rn6) has chr1-20, so the chr20 tell alone reads as human and
-    rat chr1 (282.8 Mb) gets drawn on human chr1 (248.9 Mb), truncated and with a
-    wrong CN denominator, silently. Coordinates that overrun the table are the
-    reliable signal that the genome is neither supported species.
+    Coordinates that overrun the table are the reliable signal that the assembly is
+    wrong — it is how rat-drawn-as-human and hg19-drawn-as-hg38 announce themselves.
     """
     over, unknown = {}, set()
     for s in segments:
         c = s['chrom'] if s['chrom'].startswith('chr') else 'chr' + s['chrom']
-        size = chrom_sizes.get(c)
+        size = chrom_sizes.get(c) or chrom_sizes.get(_body(c))
         if size is None:
             unknown.add(c)
         elif s['end'] > size:
             over[c] = max(over.get(c, 0), s['end'])
     if over:
         worst = sorted(over.items(), key=lambda kv: -kv[1])[:3]
-        detail = ', '.join(f"{c} reaches {e/1e6:.1f} Mb > {chrom_sizes[c]/1e6:.1f} Mb" for c, e in worst)
+        detail = ', '.join(
+            f"{c} reaches {e/1e6:.1f} Mb > {(chrom_sizes.get(c) or chrom_sizes.get(_body(c)))/1e6:.1f} Mb"
+            for c, e in worst)
         warn(f"coordinates do not fit the {label} assembly: {detail}.\n"
-             f"         This profile is probably from another species. Only human and "
-             f"mouse are supported — the genome plot and the CN percentages will be wrong.")
+             f"         This profile was probably run against a different assembly — "
+             f"the genome plot and the CN percentages will be wrong.")
         return False
-    # Unplaced/random/alt scaffolds are absent from the size table by design and
-    # are excluded from the plot on every normal run — warning about them would
-    # cry wolf. A *canonical-looking* name that is missing is the real signal:
-    # that is how rat chr20 shows up against mm10.
-    canon = sorted(c for c in unknown if re.fullmatch(r'chr(\d{1,2}|X|Y)', c))
-    if canon:
-        warn(f"{len(canon)} chromosome(s) are not part of the {label} assembly: "
-             f"{', '.join(canon)}.\n"
-             f"         They are excluded from the plot and the CN summary. If this profile "
-             f"is not {label}, pass the right --genome.")
+    # Contigs the assembly has no length for. Scaffolds are expected and excluded on
+    # every normal run, so warning about them would cry wolf; a sequence that is
+    # plainly a chromosome is the real signal.
+    plainly_chrom = sorted(
+        c for c in unknown
+        if not SCAFFOLD_RE.search(c) and len(_body(c)) <= 4
+        and _body(c).upper() not in ORGANELLES
+    )
+    if plainly_chrom:
+        warn(f"{len(plainly_chrom)} sequence(s) are not part of the {label} assembly: "
+             f"{', '.join(plainly_chrom[:8])}.\n"
+             f"         They are excluded from the plot and the CN summary. If this "
+             f"profile is not {label}, pass the right --genome.")
         return False
     return True
+
+
+# Sequence names that are demonstrably not chromosomes. Deliberately a *small*
+# list: it exists to catch the obvious, not to enumerate every convention. The
+# length test below does the rest, because scaffold naming has no consistent shape
+# across sources — Ensembl names Drosophila scaffolds with bare digits
+# (211000022278279, 12 kb), which no name rule would ever catch.
+SCAFFOLD_RE = re.compile(
+    r'(_random$|^chrUn|^Un$|_alt$|_fix$|_hap\d+$|^HLA-|scaffold|contig|^chrEBV$|Unmapped)',
+    re.I,
+)
+
+# Recorded, never plotted. Organelles are not meaningful for copy number and their
+# tiny lengths distort the genome axis.
+ORGANELLES = {'M', 'MT', 'MITO', 'PT', 'PLTD', 'CHLOROPLAST'}
+
+ROMAN = {'I': 1, 'II': 2, 'III': 3, 'IV': 4, 'V': 5, 'VI': 6, 'VII': 7, 'VIII': 8,
+         'IX': 9, 'X': 10, 'XI': 11, 'XII': 12, 'XIII': 13, 'XIV': 14, 'XV': 15,
+         'XVI': 16}
+
+# Sequences below this share of the largest one are scaffolds, whatever they are
+# called. Chosen from a survey of 26 assemblies (UCSC + Ensembl, incl. plants): at
+# 0.5% the selection matched the known chromosome count for 21 of them, against 14
+# at 0.1% and 20 at 1%. See notes/ISSUE-chromosome-naming.md.
+MIN_CHROM_FRACTION = 0.005
+
+
+def _body(name):
+    """Chromosome name without any `chr` prefix — UCSC writes chr1, Ensembl 1."""
+    return name[3:] if name.lower().startswith('chr') else name
+
+
+def plot_chromosomes(sizes, frac=MIN_CHROM_FRACTION):
+    """The sequences the genome panel draws, in order.
+
+    Two independent tests, because neither alone is enough:
+
+    - **name**: drops the obvious scaffolds, and wheat's unplaced bin `Un` — which
+      is 481 Mb, *larger* than wheat's smallest real chromosome, so no length rule
+      would exclude it.
+    - **length**: drops arbitrarily-named small contigs. Ensembl's fly scaffolds are
+      named with bare digits, so the old numeric-whitelist rule kept 1817 of 1870
+      sequences on that reference while still missing 2L/2R/3L/3R.
+
+    The previous rule was `chr` + digits, or X/Y/M. That dropped every chromosome of
+    wheat (1A..7D), barley (1H..7H) and yeast (I..XVI), five of six in C. elegans,
+    four in Drosophila, and Z/W in birds.
+    """
+    if not sizes:
+        return []
+    biggest = max(sizes.values())
+    keep = [n for n, length in sizes.items()
+            if not SCAFFOLD_RE.search(n)
+            and length >= biggest * frac
+            and _body(n).upper() not in ORGANELLES]
+    return sorted(keep, key=_chrom_sort_key(keep))
+
+
+def _chrom_sort_key(names):
+    """Sort chr1..chrN, then lettered/roman, then sex chromosomes last.
+
+    `X` is the ambiguity: roman numeral 10 in yeast, the sex chromosome in human and
+    C. elegans. Both appear in real references. Decided by the company it keeps —
+    only an assembly that also has XI..XVI is really counting in roman numerals.
+    C. elegans has I..V and X with no XI, so its X is correctly read as the sex
+    chromosome; yeast has XI..XVI, so its X is 10.
+    """
+    upper = {_body(n).upper() for n in names}
+    roman_mode = bool(upper & {'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI'})
+
+    def key(name):
+        b = _body(name).upper()
+        if roman_mode and b in ROMAN:
+            return (0, ROMAN[b], '')
+        if not roman_mode and b in ('I', 'II', 'III', 'IV', 'V'):
+            return (0, ROMAN[b], '')
+        m = re.fullmatch(r'(\d+)([A-Z]*)', b)
+        if m:
+            # 1A, 1B, 1D, 2A ... keeps wheat's homoeologous groups together.
+            return (0, int(m.group(1)), m.group(2))
+        if b in ('X', 'Y', 'Z', 'W'):
+            return (1, 'XYZW'.index(b), '')
+        return (2, 0, b)
+
+    return key
+
+
+def primary_sex_chromosome(order):
+    """The hemizygous sex chromosome, if this assembly has one we recognise.
+
+    X in XY systems, Z in ZW systems (birds). Returns None when there is none to
+    speak of — yeast's chrX is chromosome 10, and bucketing it as a sex chromosome
+    would silently move a sixteenth of that genome out of the deletion counts.
+    """
+    upper = {_body(n).upper() for n in order}
+    roman_mode = bool(upper & {'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI'})
+    for name in order:
+        b = _body(name).upper()
+        if b == 'X' and not roman_mode:
+            return name
+    for name in order:
+        if _body(name).upper() == 'Z':
+            return name
+    return None
 
 
 def load_tsv(path, fields):
@@ -324,6 +414,14 @@ def main():
     is_mouse = assembly.startswith('mm') or assembly.lower().startswith('grcm')
     if not check_genome_fits(segments, chrom_sizes, assembly):
         species_src += ' [ASSEMBLY MISMATCH]'
+    # X in XY systems, Z in ZW (birds), None where there is no hemizygous sex
+    # chromosome to speak of. This used to be the literal 'chrX', which on a yeast
+    # genome reclassified chromosome 10 — a sixteenth of the genome — as a sex
+    # chromosome, and on a bird genome missed chrZ entirely.
+    sex_chrom = primary_sex_chromosome(chrom_order)
+    _all_len = sum(summary.get('chrom_lengths', {}).values()) or 0
+    _drawn_len = sum(chrom_sizes.get(c, 0) for c in chrom_order)
+    excluded_pct = (1 - _drawn_len / _all_len) * 100 if _all_len else 0.0
 
     dels  = sum(1 for s in segments if s['cn_state'] < 2)
     gains = sum(1 for s in segments if s['cn_state'] > 2)
@@ -344,7 +442,7 @@ def main():
             continue
         cn = s['cn_state']
         length = s['end'] - s['start']
-        if c == 'chrX' and cn < 2:
+        if sex_chrom and c == sex_chrom and cn < 2:
             _bp[2] += length
         elif cn == 0:   _bp[0] += length
         elif cn == 1:   _bp[1] += length
@@ -364,7 +462,7 @@ def main():
     # explanations: a single X copy is a property of the whole chromosome, whereas
     # a focal CN<2 stretch on chrX is a deletion like any other and must not be
     # explained away as hemizygosity.
-    _chrx_len = chrom_sizes.get('chrX', 0)
+    _chrx_len = chrom_sizes.get(sex_chrom, 0) if sex_chrom else 0
     chrx_frac = (_bp[2] / _chrx_len * 100) if _chrx_len else 0.0
 
     html = build_html(
@@ -375,6 +473,8 @@ def main():
         cn_dist=cn_dist,
         chrx_loss_pct=chrx_loss_pct,
         chrx_frac=chrx_frac,
+        sex_chrom=sex_chrom,
+        excluded_pct=excluded_pct,
         is_mouse=is_mouse,
         species_src=species_src,
         assembly=assembly,
@@ -553,7 +653,8 @@ def build_genome_plot(segments, bins, chrom_order, chrom_sizes, plotlyjs=True):
 
 def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
                chrx_loss_pct, chrx_frac, is_mouse, summary, chrom_order, chrom_sizes,
-               species_src='', plotlyjs=True, assembly=''):
+               species_src='', plotlyjs=True, assembly='', sex_chrom=None,
+               excluded_pct=0.0):
 
     genome_plot_html = build_genome_plot(segments, bins, chrom_order, chrom_sizes, plotlyjs)
     n_seg      = len(segments)
@@ -571,7 +672,7 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
     _bar_defs = [
         (0, '#1d4ed8', 'Hom. deletion, autosomal (CN=0)'),
         (1, '#93c5fd', 'Deletion, autosomal (CN=1)'),
-        (2, '#a78bfa', 'chrX at CN<2'),
+        (2, '#a78bfa', f'{sex_chrom} at CN<2' if sex_chrom else 'sex chromosome at CN<2'),
         (3, '#9ca3af', 'Normal (CN=2)'),
         (4, '#f87171', 'Gain (CN=3–4)'),
         (5, '#b91c1c', 'Amplification (CN≥5)'),
@@ -592,26 +693,26 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
 
     # sex chromosome / chrY footnotes
     _notes = []
-    if chrx_loss_pct > 5:
+    if sex_chrom and chrx_loss_pct > 5:
         # Do not assert a cause. A single X (male-derived, or X loss in a female
         # line) and a real deletion look identical in copy number alone; the
         # distinguishing evidence is extent, so report that and let the reader
         # decide. Whole-chromosome is consistent with hemizygosity; anything
         # focal is not explained by it.
         if chrx_frac >= 80:
-            _shape = (f'It spans {chrx_frac:.0f}% of chrX, i.e. essentially the whole '
+            _shape = (f'It spans {chrx_frac:.0f}% of {sex_chrom}, i.e. essentially the whole '
                       f'chromosome — the pattern expected from a single X copy '
                       f'(male-derived cells, or loss of one X in a female-derived line) '
                       f'rather than a somatic deletion.')
         elif chrx_frac >= 20:
-            _shape = (f'It covers {chrx_frac:.0f}% of chrX, so it is <b>not</b> explained by '
+            _shape = (f'It covers {chrx_frac:.0f}% of {sex_chrom}, so it is <b>not</b> explained by '
                       f'a single X copy alone — part of chrX is at a different copy number. '
                       f'Worth inspecting directly.')
         else:
-            _shape = (f'It covers only {chrx_frac:.0f}% of chrX, which is focal: this looks like '
+            _shape = (f'It covers only {chrx_frac:.0f}% of {sex_chrom}, which is focal: this looks like '
                       f'a deletion, not sex-chromosome dosage.')
         _notes.append(
-            f'<b>chrX (purple)</b>: {chrx_loss_pct:.1f}% of the reference is chrX called below '
+            f'<b>{sex_chrom} (purple)</b>: {chrx_loss_pct:.1f}% of the reference is {sex_chrom} called below '
             f'CN 2. {_shape} Sex is not inferred from the data, and these bins are '
             f'counted separately from autosomal deletions.'
         )
@@ -626,6 +727,16 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
     )
     if assembly in ('mm10', 'mm9', 'hg38', 'hg19'):
         _notes.append(f'<b>{_chry_label}</b>: {_chry_reason}')
+    # How much of the assembly is outside the CN denominator. Scaffolds are always
+    # excluded and that is fine, but on some genomes real sequence is excluded too
+    # (bird microchromosomes fall under the size cut), and that should be visible
+    # rather than silently shrinking the percentages.
+    if excluded_pct >= 2.0:
+        _notes.append(
+            f'<b>Coverage</b>: {excluded_pct:.1f}% of the assembly is not drawn here and '
+            f'is excluded from the percentages above — scaffolds, organelles, and any '
+            f'sequence under {MIN_CHROM_FRACTION:.1%} of the largest chromosome.'
+        )
     _footnote_html = ''.join(
         f'<div class="cn-note">ⓘ {n}</div>' for n in _notes
     )

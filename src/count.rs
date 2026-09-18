@@ -27,16 +27,20 @@ use crate::io::BinCount;
 /// Skip flags: unmapped | secondary | supplementary | QC-fail | duplicate
 const SKIP_FLAGS: u16 = 0x4 | 0x100 | 0x800 | 0x200 | 0x400;
 
-/// Is this a chromosome the report plots, as opposed to a scaffold/decoy/alt?
+/// Sequence-name filtering deliberately does **not** happen here.
 ///
-/// References carry anywhere from 66 contigs (our mm10) to several thousand with
-/// decoys, and only the canonical set is ever drawn — so only that set is worth
-/// recording.
-pub fn is_canonical_chrom(name: &str) -> bool {
-    let body = name.strip_prefix("chr").unwrap_or(name);
-    body.chars().all(|c| c.is_ascii_digit()) && !body.is_empty()
-        || matches!(body, "X" | "Y" | "M" | "MT")
-}
+/// It used to: only `chr`+digits, X, Y, M were recorded. That dropped every
+/// chromosome of wheat (1A..7D), barley (1H..7H) and yeast (I..XVI), five of six in
+/// C. elegans, four in Drosophila (2L/2R/3L/3R) and Z/W in birds — and on Ensembl
+/// references, where scaffolds are named with bare digits, it *admitted* 1817 of
+/// 1870 fly sequences. See notes/ISSUE-chromosome-naming.md.
+///
+/// Recording everything keeps run_summary.json a faithful description of the
+/// profile's coordinate space, and leaves "what counts as a chromosome" entirely to
+/// the report, where it can be fixed without re-running anything. Measured cost:
+/// 1.6 kB of JSON for mm10, ~12 kB for hg38, 66 kB for the worst reference surveyed
+/// (bosTau9, 2211 contigs).
+const MAX_RECORDED_CONTIGS: usize = 5000;
 
 /// Chromosome lengths from the BAM header — the lengths the bin scaffold below is
 /// built from, and therefore the coordinate space the profile lives in.
@@ -44,26 +48,35 @@ pub fn is_canonical_chrom(name: &str) -> bool {
 /// Recorded in run_summary.json so the report never has to infer sizes from an
 /// assembly *name*. A name is not enough: hg19 and hg38 are both "human" but differ
 /// by up to 2.8 Mb on chr9, and reading one as the other silently misplaces every
-/// coordinate. Returns the canonical chromosomes plus a count of everything else.
+/// coordinate. Returns the lengths plus a count of any contigs beyond the cap.
 pub fn chrom_lengths_from_bam(bam_path: &str) -> Result<(BTreeMap<String, u64>, usize)> {
     let reader = bam::Reader::from_path(bam_path)
         .with_context(|| format!("opening {bam_path} to read its header"))?;
     let header = reader.header();
-    let mut out = BTreeMap::new();
-    let mut others = 0usize;
+    let mut all: Vec<(String, u64)> = Vec::new();
     for tid in 0..header.target_count() {
         let name = String::from_utf8_lossy(header.tid2name(tid)).to_string();
         let len = header.target_len(tid).unwrap_or(0);
-        if len == 0 {
-            continue;
-        }
-        if is_canonical_chrom(&name) {
-            out.insert(name, len);
-        } else {
-            others += 1;
+        if len > 0 {
+            all.push((name, len));
         }
     }
-    Ok((out, others))
+    Ok(cap_contigs(all))
+}
+
+/// Keep the longest `MAX_RECORDED_CONTIGS`, and report how many were left out.
+/// A reference with tens of thousands of contigs should not bloat every summary,
+/// and the ones that matter for a genome plot are always among the longest.
+pub(crate) fn cap_contigs(mut all: Vec<(String, u64)>) -> (BTreeMap<String, u64>, usize) {
+    if all.len() <= MAX_RECORDED_CONTIGS {
+        let n = all.len();
+        let _ = n;
+        return (all.into_iter().collect(), 0);
+    }
+    all.sort_by(|a, b| b.1.cmp(&a.1));
+    let dropped = all.len() - MAX_RECORDED_CONTIGS;
+    all.truncate(MAX_RECORDED_CONTIGS);
+    (all.into_iter().collect(), dropped)
 }
 
 pub fn count_reads(bam_path: &str, bin_size: u64, min_mapq: u8) -> Result<Vec<BinCount>> {
@@ -262,27 +275,41 @@ pub fn filter_low_coverage(bins: &mut Vec<BinCount>, min_fraction: f64) {
 
 #[cfg(test)]
 mod tests {
+    /// Nothing is filtered by name at record time — that is the report's job now.
+    ///
+    /// The old rule here (`chr` + digits, or X/Y/M) dropped every chromosome of
+    /// wheat, barley and yeast, and on Ensembl references admitted 1817 of 1870
+    /// Drosophila scaffolds because they are named with bare digits.
     #[test]
-    fn canonical_chroms_are_told_from_scaffolds() {
-        for good in ["chr1", "chr22", "chrX", "chrY", "chrM", "1", "X", "MT"] {
-            assert!(
-                super::is_canonical_chrom(good),
-                "{good} should be canonical"
-            );
-        }
-        for bad in [
-            "chrGL456210.1",
-            "GL000009.2",
-            "chr1_KI270706v1_random",
-            "chrUn_GL000195v1",
-            "chrEBV",
-            "HLA-A*01:01:01:01",
-            "",
-        ] {
-            assert!(
-                !super::is_canonical_chrom(bad),
-                "{bad} should not be canonical"
-            );
-        }
+    fn every_contig_is_recorded_and_only_the_cap_drops_any() {
+        let refr: Vec<(String, u64)> = vec![
+            ("chr1".into(), 248_956_422),
+            ("chr2L".into(), 23_513_712),
+            ("I".into(), 230_218),
+            ("1H".into(), 558_535_432),
+            ("chrUn_GL000195v1".into(), 182_896),
+            ("HLA-A*01:01:01:01".into(), 3_503),
+        ];
+        let (kept, dropped) = super::cap_contigs(refr.clone());
+        assert_eq!(kept.len(), refr.len(), "every contig must be recorded");
+        assert_eq!(dropped, 0);
+        assert_eq!(kept["chr2L"], 23_513_712);
+        assert_eq!(kept["I"], 230_218);
+        assert_eq!(kept["1H"], 558_535_432);
+    }
+
+    /// Beyond the cap the longest survive, so a genome plot is never the casualty.
+    #[test]
+    fn contig_cap_keeps_the_longest_and_counts_the_rest() {
+        let many: Vec<(String, u64)> = (0..super::MAX_RECORDED_CONTIGS + 10)
+            .map(|i| (format!("c{i}"), i as u64 + 1))
+            .collect();
+        let (kept, dropped) = super::cap_contigs(many);
+        assert_eq!(kept.len(), super::MAX_RECORDED_CONTIGS);
+        assert_eq!(dropped, 10);
+        assert!(
+            kept.contains_key(&format!("c{}", super::MAX_RECORDED_CONTIGS + 9)),
+            "the longest contigs must be the ones kept"
+        );
     }
 }
