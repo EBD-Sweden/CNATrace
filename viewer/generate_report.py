@@ -350,11 +350,15 @@ def main():
     # `--genome X` may appear anywhere; everything else is positional. The
     # pipeline normally supplies the assembly via run_summary.json, so this flag
     # is only needed for a profile that arrived without its summary.
-    argv, cli_genome = [], os.environ.get('CNUNIFY_GENOME') or None
+    argv, cli_genome, model_path = [], os.environ.get('CNUNIFY_GENOME') or None, None
     plotlyjs_mode = os.environ.get('CNUNIFY_PLOTLYJS') or 'embed'
     it = iter(sys.argv[1:])
     for a in it:
-        if a == '--plotlyjs':
+        if a == '--model':
+            model_path = next(it, None)
+        elif a.startswith('--model='):
+            model_path = a.split('=', 1)[1]
+        elif a == '--plotlyjs':
             plotlyjs_mode = next(it, None) or ''
         elif a.startswith('--plotlyjs='):
             plotlyjs_mode = a.split('=', 1)[1]
@@ -424,17 +428,43 @@ def main():
 
     sample_name = summary.get('sample_id') or profile_path.stem.replace('.cn_profile', '')
 
-    chrom_order, chrom_sizes, assembly, species_src = resolve_genome(summary, cli_genome)
+    # The resolved view, computed once by `cnunify report` and handed over. Deriving
+    # it here too is what let three v0.7.1 fixes land on one engine and not the other,
+    # so the model wins whenever it is supplied; the local path below is the fallback
+    # for running this script standalone.
+    model = None
+    if model_path:
+        try:
+            model = json.loads(Path(model_path).read_text())
+        except Exception as exc:
+            warn(f'could not read the render model {model_path}: {exc}\n'
+                 f'         Falling back to resolving the genome here.')
+    if model:
+        chrom_order = [c['name'] for c in model['chromosomes']]
+        chrom_sizes = {c['name']: c['length'] for c in model['chromosomes']}
+        assembly = model['assembly']
+        species_src = model['assembly_source']
+        if model.get('assembly_mismatch'):
+            species_src += ' [ASSEMBLY MISMATCH]'
+        for w in model.get('warnings', ()):
+            warn(w)
+    else:
+        chrom_order, chrom_sizes, assembly, species_src = resolve_genome(summary, cli_genome)
     # Only used for the chrY footnote wording, which differs between species.
     is_mouse = assembly.startswith('mm') or assembly.lower().startswith('grcm')
-    if not check_genome_fits(segments, chrom_sizes, assembly):
+    if not model and not check_genome_fits(segments, chrom_sizes, assembly):
         species_src += ' [ASSEMBLY MISMATCH]'
     # X in XY systems, Z in ZW (birds), None where there is no hemizygous sex
     # chromosome to speak of. This used to be the literal 'chrX', which on a yeast
     # genome reclassified chromosome 10 — a sixteenth of the genome — as a sex
     # chromosome, and on a bird genome missed chrZ entirely.
-    sex_chrom = primary_sex_chromosome(chrom_order)
-    sex_chroms = set(sex_chromosomes(chrom_order))
+    if model:
+        sex_chrom = model.get('primary_sex_chromosome')
+        sex_ordered = list(model.get('sex_chromosomes', ()))
+    else:
+        sex_chrom = primary_sex_chromosome(chrom_order)
+        sex_ordered = sex_chromosomes(chrom_order)
+    sex_chroms = set(sex_ordered)
     _all_len = sum(summary.get('chrom_lengths', {}).values()) or 0
     _drawn_len = sum(chrom_sizes.get(c, 0) for c in chrom_order)
     excluded_pct = (1 - _drawn_len / _all_len) * 100 if _all_len else 0.0
@@ -493,7 +523,7 @@ def main():
         chrx_loss_pct=chrx_loss_pct,
         chrx_frac=chrx_frac,
         sex_chrom=sex_chrom,
-        sex_chroms_ordered=sex_chromosomes(chrom_order),
+        sex_chroms_ordered=sex_ordered,
         excluded_pct=excluded_pct,
         is_mouse=is_mouse,
         species_src=species_src,

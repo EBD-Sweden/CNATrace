@@ -260,10 +260,19 @@ pub fn generate(
         }
     };
 
+    // The resolved view the renderer draws: assembly, chromosomes, order, sex
+    // chromosomes, CN buckets. Computed in render_model so both engines share one
+    // implementation — deriving it again in Python is what let three v0.7.1 fixes
+    // land on one engine and not the other.
+    let model_path = out.with_extension("render_model.json");
+    write_model(profile, genome, &model_path)?;
+
     let mut cmd = Command::new(&py);
     cmd.arg(dir.join("generate_report.py"))
         .arg(profile)
-        .arg(&out);
+        .arg(&out)
+        .arg("--model")
+        .arg(&model_path);
     // Only forward an explicit choice. With none, the script reads `reference`
     // from run_summary.json, and stops with instructions if that is absent too.
     if let Some(g) = genome {
@@ -289,6 +298,8 @@ pub fn generate(
     if !status.success() {
         bail!("the Plotly report engine failed (see the output above)");
     }
+    // The model is an implementation detail of the handoff, not an output.
+    let _ = std::fs::remove_file(&model_path);
     Ok(out)
 }
 
@@ -370,4 +381,61 @@ mod tests {
         }
         assert_ne!(script_fingerprint(), format!("{h:016x}"));
     }
+}
+
+/// Resolve the profile and write the render model the Python renderer consumes.
+fn write_model(profile: &Path, genome: Option<&str>, to: &Path) -> Result<()> {
+    let segments = crate::io::read_cn_calls(profile)
+        .with_context(|| format!("reading {}", profile.display()))?;
+
+    // Same lookup order as the renderers: <stem>.run_summary.json belongs to this
+    // profile, the bare name is the shared pre-v0.7.1 fallback.
+    let dir = profile.parent().unwrap_or(Path::new("."));
+    let fname = profile.file_name().and_then(|s| s.to_str()).unwrap_or("sample");
+    let stem = fname
+        .strip_suffix(".cn_profile.tsv")
+        .or_else(|| fname.strip_suffix(".tsv"))
+        .unwrap_or(fname);
+    let summary_path = {
+        let per_sample = dir.join(format!("{stem}.run_summary.json"));
+        if per_sample.exists() {
+            per_sample
+        } else {
+            dir.join("run_summary.json")
+        }
+    };
+    let summary: Option<serde_json::Value> = std::fs::read_to_string(&summary_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+    let sstr = |k: &str| -> String {
+        summary
+            .as_ref()
+            .and_then(|v| v.get(k))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    let recorded: Vec<(String, u64)> = summary
+        .as_ref()
+        .and_then(|s| s.get("chrom_lengths"))
+        .and_then(|v| v.as_object())
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, v)| v.as_u64().map(|n| (k.clone(), n)))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let model = crate::render_model::build(
+        &segments,
+        &recorded,
+        &format!("{} {}", sstr("reference"), sstr("fasta")),
+        genome,
+    )?;
+    for w in &model.warnings {
+        eprintln!("WARNING: {w}");
+    }
+    std::fs::write(to, serde_json::to_string(&model)?)
+        .with_context(|| format!("writing {}", to.display()))?;
+    Ok(())
 }
