@@ -1,6 +1,32 @@
 # Changelog
 
-## Unreleased (v0.7.1)
+## v0.7.1 — 2026-09-18
+
+**One implementation of the genome logic, shared by both report engines.** Which
+assembly, which sequences count as chromosomes, what order they go in, which are sex
+chromosomes, and how the CN states divide the reference were all implemented twice —
+in `src/report.rs` and in `viewer/generate_report.py`. Every assembly fix in this
+release had to be made twice, and three were made once: the refusal to guess a genome,
+the `<sample>.run_summary.json` rename, and non-numeric chromosome names. Each shipped
+as a bug on whichever engine was forgotten.
+
+Those decisions now live in `src/genome.rs` and `src/render_model.rs`. `cnunify report`
+resolves the profile once and hands the renderer a small JSON **render model** —
+assembly, chromosomes with lengths and offsets, sex chromosomes, CN buckets — which it
+draws. The model is written next to the output and removed once rendering finishes; it
+is part of the handoff, not an output you will see.
+
+**No output change.** Verified stage by stage against reports captured beforehand: the
+Plotly plot payload is identical trace by trace and the surrounding markup differs by
+zero lines on the real 25 kb CD16 profile, the canvas report is byte-identical, and
+both engines agree on CD16 (54.68%), hg19 (100.00%), rat from recorded lengths
+(100.00%) and a synthetic male human profile (69.72%).
+
+**`viewer/generate_report.py` gained a `--model <path>` argument** and keeps its own
+resolution for standalone use, so `python3 viewer/generate_report.py profile.tsv` still
+works unchanged. A test now renders the same profile both ways and requires the reports
+to match, so the two paths cannot drift apart unnoticed.
+
 
 **A report without the bin layer now says so.** When `<sample>.cn_bins.tsv` is not
 beside the profile, the report shows segment calls only — the step line is still there,

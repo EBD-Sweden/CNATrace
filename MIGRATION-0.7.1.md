@@ -74,6 +74,18 @@ were never affected — only the report.
   build, and mm9/mm10 are both mouse. Pass `hg38`, `hg19`, `mm10` or `mm9`.
 - An assembly name with no size table is refused rather than mapped onto the nearest one.
 
+## Nothing to do: the render model
+
+`cnunify report` now resolves the profile in Rust and hands the Python renderer a JSON
+render model instead of letting it re-derive the genome. This is internal — the reports
+are unchanged, verified byte for byte — but two things are visible if you look:
+
+- **`viewer/generate_report.py` accepts `--model <path>`.** `cnunify report` passes it
+  automatically. Running the script by hand without it still works exactly as before.
+- **A `*.render_model.json` may appear briefly** beside the output while a report is
+  being written. It is deleted when rendering finishes. If you find one left behind,
+  the render failed part-way.
+
 ## Smaller changes
 
 - **`summarize-runs --format tsv` gains two columns**, `n_chrom_lengths` and
