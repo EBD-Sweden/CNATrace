@@ -71,13 +71,17 @@ pub struct RenderModel {
 pub fn resolve(
     recorded: &[(String, u64)],
     reference_hint: &str,
+    reference_label: &str,
     genome_opt: Option<&str>,
 ) -> Result<(Vec<(String, u64)>, String, String)> {
     if !recorded.is_empty() && genome_opt.is_none() {
-        let label = if reference_hint.trim().is_empty() {
+        // The *name*, not the match hint. The hint is "<reference> <fasta>" so that a
+        // build can be recognised from either, but showing it renders as
+        // "chm13v2.0 /ref/chm13v2.0.fa" in the report's Genome row.
+        let label = if reference_label.trim().is_empty() {
             "recorded lengths".to_string()
         } else {
-            reference_hint.trim().to_string()
+            reference_label.trim().to_string()
         };
         return Ok((
             plot_chromosomes(recorded),
@@ -158,9 +162,11 @@ pub fn build(
     segments: &[CnCall],
     recorded: &[(String, u64)],
     reference_hint: &str,
+    reference_label: &str,
     genome_opt: Option<&str>,
 ) -> Result<RenderModel> {
-    let (sizes, assembly, assembly_source) = resolve(recorded, reference_hint, genome_opt)?;
+    let (sizes, assembly, assembly_source) =
+        resolve(recorded, reference_hint, reference_label, genome_opt)?;
     let order: Vec<&str> = sizes.iter().map(|(c, _)| c.as_str()).collect();
     let sex = sex_chromosomes(&order);
     let primary = primary_sex_chromosome(&order);
@@ -309,7 +315,7 @@ mod tests {
             ("chr1".to_string(), 282_763_074u64),
             ("chr20".to_string(), 56_205_956),
         ];
-        let (sizes, label, src) = resolve(&rec, "rn6", None).unwrap();
+        let (sizes, label, src) = resolve(&rec, "rn6", "rn6", None).unwrap();
         assert_eq!(sizes.len(), 2);
         assert_eq!(label, "rn6");
         assert!(src.contains("recorded"));
@@ -317,7 +323,7 @@ mod tests {
 
     #[test]
     fn hg19_gets_hg19_lengths() {
-        let (sizes, label, _) = resolve(&[], "hg19", None).unwrap();
+        let (sizes, label, _) = resolve(&[], "hg19", "hg19", None).unwrap();
         assert_eq!(label, "hg19");
         assert_eq!(
             sizes.iter().find(|(c, _)| c == "chr1").unwrap().1,
@@ -327,11 +333,48 @@ mod tests {
 
     #[test]
     fn nothing_to_go_on_is_an_error_not_a_guess() {
-        assert!(resolve(&[], "", None).is_err());
+        assert!(resolve(&[], "", "", None).is_err());
         assert!(
-            resolve(&[], "", Some("mouse")).is_err(),
+            resolve(&[], "", "", Some("mouse")).is_err(),
             "a species is not a build"
         );
+    }
+
+    /// T2T-CHM13 is the case that proves the design: it is human, but no built-in
+    /// table covers it and its chromosomes differ from hg38 by up to 12.2 Mb on chr9
+    /// (+29 Mb across the genome). Recorded lengths carry it; a bare name cannot.
+    #[test]
+    fn t2t_works_from_recorded_lengths_and_is_refused_from_a_name() {
+        let t2t = vec![
+            ("chr1".to_string(), 248_387_328u64),
+            ("chr9".to_string(), 150_617_247),
+            ("chrX".to_string(), 154_259_566),
+        ];
+        let (sizes, label, src) = resolve(&t2t, "chm13v2.0", "chm13v2.0", None).unwrap();
+        assert_eq!(
+            sizes.iter().find(|(c, _)| c == "chr9").unwrap().1,
+            150_617_247
+        );
+        assert_eq!(
+            label, "chm13v2.0",
+            "the Genome row shows the name, not the fasta path"
+        );
+        assert!(src.contains("recorded"));
+
+        // Without lengths the name alone is not enough, and must not fall back to hg38.
+        assert!(resolve(&[], "chm13v2.0", "chm13v2.0", None).is_err());
+    }
+
+    /// A fasta path that merely contains "GRCh38" must not silently pick hg38 for a
+    /// T2T profile. It does infer hg38 — substring matching is all a name gives —
+    /// but the coordinates overrun and the mismatch is flagged rather than hidden.
+    #[test]
+    fn a_misleading_fasta_path_is_caught_by_the_fit_check() {
+        let segs = vec![call("chr9", 0, 150_617_247, 0.0, 2)]; // T2T chr9 on hg38
+        let m = build(&segs, &[], " /data/GRCh38_and_T2T/chm13v2.0.fa", "", None).unwrap();
+        assert_eq!(m.assembly, "hg38");
+        assert!(m.assembly_mismatch, "the overrun must be flagged");
+        assert!(m.warnings[0].contains("chr9"));
     }
 
     #[test]
@@ -346,7 +389,7 @@ mod tests {
             call("chrX", 0, 1_000_000, -1.0, 1),
             call("chrY", 0, 1_000_000, -1.0, 1),
         ];
-        let m = build(&segs, &rec, "hg38", None).unwrap();
+        let m = build(&segs, &rec, "hg38", "hg38", None).unwrap();
         assert_eq!(m.sex_chromosomes, vec!["chrX", "chrY"]);
         assert_eq!(m.cn_bp[1], 0, "no autosomal deletion");
         assert_eq!(
@@ -362,7 +405,7 @@ mod tests {
     #[test]
     fn overrunning_coordinates_flag_the_wrong_assembly() {
         let segs = vec![call("chr1", 0, 249_250_621, 0.0, 2)]; // hg19 chr1 on hg38
-        let m = build(&segs, &[], "hg38", None).unwrap();
+        let m = build(&segs, &[], "hg38", "hg38", None).unwrap();
         assert!(m.assembly_mismatch);
         assert!(m.warnings[0].contains("do not fit"));
     }

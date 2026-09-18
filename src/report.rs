@@ -150,6 +150,7 @@ pub fn generate(
         &segments,
         &recorded,
         &format!("{} {}", sstr("reference"), sstr("fasta")),
+        &sstr("reference"),
         genome_opt,
     )?;
     let assembly = model.assembly.clone();

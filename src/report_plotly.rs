@@ -433,11 +433,11 @@ fn write_model(profile: &Path, genome: Option<&str>, to: &Path) -> Result<()> {
         &segments,
         &recorded,
         &format!("{} {}", sstr("reference"), sstr("fasta")),
+        &sstr("reference"),
         genome,
     )?;
-    for w in &model.warnings {
-        eprintln!("WARNING: {w}");
-    }
+    // Not printed here: the renderer emits the model's warnings, and doing it in
+    // both places prints every warning twice.
     std::fs::write(to, serde_json::to_string(&model)?)
         .with_context(|| format!("writing {}", to.display()))?;
     Ok(())
