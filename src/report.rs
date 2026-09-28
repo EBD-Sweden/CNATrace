@@ -277,7 +277,7 @@ pub fn generate(
     let data_str = serde_json::to_string(&data)?;
 
     // ── coverage bar + legend (HTML) ──
-    let bar_defs: [(usize, &str, &str); 7] = [
+    let bar_defs: [(usize, &str, &str); 8] = [
         (0, "#1d4ed8", "Hom. deletion, autosomal (CN=0)"),
         (1, "#93c5fd", "Deletion, autosomal (CN=1)"),
         (2, "#a78bfa", sex_legend.as_str()),
@@ -285,6 +285,7 @@ pub fn generate(
         (4, "#f87171", "Gain (CN=3–4)"),
         (5, "#b91c1c", "Amplification (CN≥5)"),
         (6, "#e5e7eb", "Uncalled / unmappable"),
+        (7, "#6b7280", "Masked (blacklisted, not evidence)"),
     ];
     let mut bar = String::new();
     let mut leg = String::new();

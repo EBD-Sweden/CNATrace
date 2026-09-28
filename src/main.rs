@@ -251,6 +251,10 @@ enum Commands {
         min_mapq: u8,
         /// Cut a segment wherever this many consecutive bins are excluded (masked,
         /// no-coverage or depth-floored). Shorter runs stay inside their segment.
+        ///
+        /// 0 disables cutting and restores the pre-v0.7.3 behaviour, where a segment
+        /// spanned any excluded region and counted it at its own copy number. Use it
+        /// only to reproduce numbers from an earlier release.
         #[arg(long, default_value = "10")]
         min_gap_bins: usize,
         /// ENCODE-format blacklist BED file. Bins overlapping blacklisted regions
@@ -391,6 +395,10 @@ enum Commands {
         blacklist: Option<String>,
         /// Cut a segment wherever this many consecutive bins are excluded (masked,
         /// no-coverage or depth-floored). Shorter runs stay inside their segment.
+        ///
+        /// 0 disables cutting and restores the pre-v0.7.3 behaviour, where a segment
+        /// spanned any excluded region and counted it at its own copy number. Use it
+        /// only to reproduce numbers from an earlier release.
         #[arg(long, default_value = "10")]
         min_gap_bins: usize,
     },
@@ -948,6 +956,7 @@ timepoints for CN inference and interpret results with caution."
             // cn_bins.tsv, no BAM required.
             if let Some(ref bl) = blacklist {
                 let bm = mask::BedMask::load(bl)?;
+                bm.check_fits(&bins)?;
                 let n = bm.apply_to_bins(&mut bins);
                 eprintln!(
                     "      blacklist {} ({}): {} intervals, {:.1} Mb -> {n} / {} bins masked",

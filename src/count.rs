@@ -144,6 +144,7 @@ pub fn count_reads(bam_path: &str, bin_size: u64, min_mapq: u8) -> Result<Vec<Bi
 /// application points cannot drift apart.
 pub fn apply_blacklist(bins: &mut [BinCount], blacklist_path: &str) -> Result<()> {
     let m = crate::mask::BedMask::load(blacklist_path)?;
+    m.check_fits(bins)?;
     let n = m.apply_to_counts(bins);
     eprintln!(
         "      blacklist {} ({}): {} intervals, {:.1} Mb -> {} / {} bins masked",
@@ -233,6 +234,13 @@ pub fn filter_low_coverage(bins: &mut Vec<BinCount>, min_fraction: f64) {
     for bin in bins.iter_mut() {
         if bin.count < threshold {
             bin.count = 0;
+            // Record *why*, or this bin is indistinguishable from an assembly gap.
+            // It is not the same thing: it had reads, just too few to trust. Only
+            // overwrite Ok — a blacklisted bin stays masked, since declaring a region
+            // not-evidence is the more specific statement.
+            if bin.status == BinStatus::Ok {
+                bin.status = BinStatus::Lowdepth;
+            }
             n_filtered += 1;
         }
     }

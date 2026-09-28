@@ -127,105 +127,145 @@ pub fn segment(
         if chrom_bins.is_empty() {
             continue;
         }
-        // Split the chromosome at long runs of excluded bins, then segment each
-        // stretch of evidence independently.
-        //
-        // Before v0.7.3 the excluded bins were simply filtered out and CBS ran over
-        // what remained, so a segment's start/end came from the first and last
-        // *usable* bin and silently spanned whatever lay between. A 30 Mb
-        // pericentromeric hole was absorbed into a flanking segment and counted at
-        // its copy number: masking 9.4% of hg38 moved "uncalled" only from 4.8% to
-        // 5.6%, because the rest was swallowed rather than excluded. That absorption
-        // is also what turns the satellite flanks of 9q12 into a "deletion".
-        for stretch in split_on_gaps(&chrom_bins, min_gap_bins) {
-            match stretch {
-                Stretch::Evidence(run) => {
-                    let values: Vec<f64> = run.iter().map(|b| b.log2_ratio).collect();
-                    let mut breakpoints: Vec<usize> = vec![0, run.len()];
-                    cbs_recurse(&values, 0, &mut breakpoints, t_threshold, min_bins);
-                    breakpoints.sort_unstable();
-                    breakpoints.dedup();
-                    for w in breakpoints.windows(2) {
-                        let (a, b) = (w[0], w[1]);
-                        let seg_vals: Vec<f64> = values[a..b].to_vec();
-                        segments.push(Segment {
-                            chrom: chrom.clone(),
-                            start: run[a].start,
-                            end: run[b - 1].end,
-                            log2_ratio: mean(&seg_vals),
-                            num_bins: seg_vals.len(),
-                            status: CallStatus::Called,
-                        });
-                    }
-                }
-                Stretch::Gap(run, status) => segments.push(Segment {
-                    chrom: chrom.clone(),
+        let excluded = |b: &CorrectedBin| !b.status.is_usable() || b.log2_ratio <= -5.0;
+
+        // CBS runs over every usable bin on the chromosome, exactly as before, so
+        // breakpoints and segment means do not depend on what was masked elsewhere.
+        // Masking a centromere must not change the call on the far arm — segmenting
+        // each side independently moved ~1.5% of the genome between CN 2 and CN 3 on
+        // both test samples, in blocks megabases away from any mask.
+        let usable: Vec<&CorrectedBin> = chrom_bins
+            .iter()
+            .copied()
+            .filter(|b| !excluded(b))
+            .collect();
+        if usable.is_empty() {
+            // Nothing to call. The excluded span is still reported below.
+            if min_gap_bins > 0 {
+                emit_gaps(&chrom_bins, min_gap_bins, chrom, &mut segments);
+            }
+            continue;
+        }
+        let values: Vec<f64> = usable.iter().map(|b| b.log2_ratio).collect();
+        let mut breakpoints: Vec<usize> = vec![0, usable.len()];
+        cbs_recurse(&values, 0, &mut breakpoints, t_threshold, min_bins);
+        breakpoints.sort_unstable();
+        breakpoints.dedup();
+
+        // Level per usable bin, so the walk below can group by it.
+        let mut level = vec![(0usize, 0.0f64); usable.len()];
+        for (id, w) in breakpoints.windows(2).enumerate() {
+            let m = mean(&values[w[0]..w[1]]);
+            for l in level[w[0]..w[1]].iter_mut() {
+                *l = (id, m);
+            }
+        }
+        let mut level_of: std::collections::HashMap<(u64, u64), (usize, f64)> =
+            std::collections::HashMap::with_capacity(usable.len());
+        for (b, l) in usable.iter().zip(level.iter()) {
+            level_of.insert((b.start, b.end), *l);
+        }
+
+        // Walk every bin in order. A segment ends where its CBS level changes or
+        // where a long excluded run cuts it; a short excluded run is absorbed, as
+        // before, because the depth floor alone zeroes ~10% of bins and cutting at
+        // each would shatter every segment.
+        let mut i = 0usize;
+        let mut run: Vec<&CorrectedBin> = Vec::new();
+        let mut run_level: Option<(usize, f64)> = None;
+        fn flush(
+            out: &mut Vec<Segment>,
+            chrom: &str,
+            run: &mut Vec<&CorrectedBin>,
+            lvl: &mut Option<(usize, f64)>,
+        ) {
+            if let (Some((_, m)), false) = (*lvl, run.is_empty()) {
+                out.push(Segment {
+                    chrom: chrom.to_string(),
                     start: run[0].start,
                     end: run[run.len() - 1].end,
+                    log2_ratio: m,
+                    num_bins: run.len(),
+                    status: CallStatus::Called,
+                });
+            }
+            run.clear();
+            *lvl = None;
+        }
+        while i < chrom_bins.len() {
+            let bin = chrom_bins[i];
+            if !excluded(bin) {
+                let lvl = level_of[&(bin.start, bin.end)];
+                if run_level.map(|(id, _)| id) != Some(lvl.0) {
+                    flush(&mut segments, chrom, &mut run, &mut run_level);
+                    run_level = Some(lvl);
+                }
+                run.push(bin);
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < chrom_bins.len() && excluded(chrom_bins[i]) {
+                i += 1;
+            }
+            let gap = &chrom_bins[start..i];
+            if min_gap_bins > 0 && gap.len() >= min_gap_bins {
+                flush(&mut segments, chrom, &mut run, &mut run_level);
+                segments.push(Segment {
+                    chrom: chrom.clone(),
+                    start: gap[0].start,
+                    end: gap[gap.len() - 1].end,
                     // The sentinel is deliberate: every existing reader treats
                     // log2 < -3.5 as uncalled, so an old reader cannot mistake this
                     // row for a homozygous deletion.
                     log2_ratio: -5.0,
-                    num_bins: run.len(),
-                    status,
-                }),
+                    num_bins: gap.len(),
+                    status: if gap.iter().any(|b| b.status == BinStatus::Masked) {
+                        CallStatus::Masked
+                    } else {
+                        CallStatus::Nocov
+                    },
+                });
             }
+            // a short run is skipped but does not cut the segment
         }
+        flush(&mut segments, chrom, &mut run, &mut run_level);
     }
 
     Ok(segments)
 }
 
-/// A chromosome divided into runs of evidence and long excluded gaps.
-enum Stretch<'a> {
-    Evidence(Vec<&'a CorrectedBin>),
-    Gap(Vec<&'a CorrectedBin>, CallStatus),
-}
-
-/// Split a chromosome's bins at runs of `>= min_gap_bins` excluded bins.
-///
-/// Shorter runs stay inside the surrounding segment, which is the pre-v0.7.3
-/// behaviour. That matters: `--min-bin-depth-fraction` alone zeroes roughly 10% of
-/// bins, most of them isolated, and cutting at every one would shatter every
-/// segment. Only runs long enough to be a real feature of the assembly — a
-/// centromere, a blacklisted region, a telomeric gap — earn a cut.
-///
-/// A gap run is labelled `Masked` when any bin in it was blacklisted, else `Nocov`.
-/// Declared masking is the more specific statement, so it wins.
-fn split_on_gaps<'a>(bins: &[&'a CorrectedBin], min_gap_bins: usize) -> Vec<Stretch<'a>> {
+/// Report the long excluded runs on a chromosome that has no usable bins at all —
+/// an absent chrY, a fully masked contig. Without this they would vanish from the
+/// profile rather than being declared.
+fn emit_gaps(bins: &[&CorrectedBin], min_gap_bins: usize, chrom: &str, out: &mut Vec<Segment>) {
     let excluded = |b: &CorrectedBin| !b.status.is_usable() || b.log2_ratio <= -5.0;
-    let mut out: Vec<Stretch<'a>> = Vec::new();
-    let mut evidence: Vec<&'a CorrectedBin> = Vec::new();
     let mut i = 0usize;
     while i < bins.len() {
         if !excluded(bins[i]) {
-            evidence.push(bins[i]);
             i += 1;
             continue;
         }
-        // measure the excluded run
         let start = i;
         while i < bins.len() && excluded(bins[i]) {
             i += 1;
         }
-        let run: Vec<&'a CorrectedBin> = bins[start..i].to_vec();
-        if run.len() >= min_gap_bins.max(1) {
-            if !evidence.is_empty() {
-                out.push(Stretch::Evidence(std::mem::take(&mut evidence)));
-            }
-            let status = if run.iter().any(|b| b.status == BinStatus::Masked) {
-                CallStatus::Masked
-            } else {
-                CallStatus::Nocov
-            };
-            out.push(Stretch::Gap(run, status));
+        let gap = &bins[start..i];
+        if gap.len() >= min_gap_bins {
+            out.push(Segment {
+                chrom: chrom.to_string(),
+                start: gap[0].start,
+                end: gap[gap.len() - 1].end,
+                log2_ratio: -5.0,
+                num_bins: gap.len(),
+                status: if gap.iter().any(|b| b.status == BinStatus::Masked) {
+                    CallStatus::Masked
+                } else {
+                    CallStatus::Nocov
+                },
+            });
         }
-        // a short run is dropped from the evidence but does not cut the segment
     }
-    if !evidence.is_empty() {
-        out.push(Stretch::Evidence(evidence));
-    }
-    out
 }
 
 /// Segment with a Gaussian HMM instead of CBS.

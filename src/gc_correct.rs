@@ -621,6 +621,8 @@ fn to_log2_ratios(bins: &[BinCount], corrected: &[f64]) -> Result<Vec<CorrectedB
             // no reads both land on -5, and before v0.7.3 that was all the output
             // said — so a masked pericentromere was indistinguishable from an
             // assembly gap in every downstream consumer.
+            // Only an Ok bin with no reads becomes Nocov. Masked and Lowdepth
+            // already say why they are zero and must not be relabelled.
             let status = match b.status {
                 BinStatus::Ok if b.count == 0 || c <= 0.0 => BinStatus::Nocov,
                 other => other,

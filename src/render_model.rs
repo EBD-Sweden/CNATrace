@@ -50,10 +50,17 @@ pub struct RenderModel {
     /// The hemizygous one (X, or Z), used for the "spans N% of chrX" note.
     pub primary_sex_chromosome: Option<String>,
     /// Base pairs per bucket: 0 hom-del, 1 del, 2 sex-chromosome, 3 normal, 4 gain,
-    /// 5 amp, 6 uncalled.
-    pub cn_bp: [u64; 7],
+    /// 5 amp, 6 uncalled, 7 masked.
+    ///
+    /// Masked is its own bucket, not folded into uncalled and never into a deletion:
+    /// "we declined to look here" and "there was nothing to see" are different
+    /// statements, and the recurrent pericentromeric CN 0/1 calls this release
+    /// removes came from conflating them.
+    pub cn_bp: [u64; 8],
     /// The same as percentages of the drawn reference, which is what the report shows.
-    pub cn_pct: [f64; 7],
+    /// Buckets sum to 100%: masked bp stays in the denominator so a profile's
+    /// percentages do not move when the mask version changes.
+    pub cn_pct: [f64; 8],
     /// Of the primary sex chromosome alone — the note's denominator, which must not
     /// include chrY or it would exceed 100%.
     pub primary_sex_bp: u64,
@@ -229,14 +236,27 @@ pub fn build(
 
     let drawn: std::collections::HashSet<&str> = order.iter().copied().collect();
     let sex_set: std::collections::HashSet<&str> = sex.iter().map(|s| s.as_str()).collect();
-    let mut cn_bp = [0u64; 7];
+    let mut cn_bp = [0u64; 8];
     let mut primary_sex_bp = 0u64;
     for s in segments {
         let c = norm(&s.chrom);
-        if !drawn.contains(c.as_str()) || s.log2_ratio < FLOOR_LOG2 {
+        if !drawn.contains(c.as_str()) {
             continue;
         }
         let len = s.end.saturating_sub(s.start);
+        // Status is checked *before* the sentinel floor: a masked row carries
+        // log2 = -5 by design, so testing the floor first would send every masked
+        // span into uncalled and leave this bucket empty.
+        if s.status == crate::io::CallStatus::Masked {
+            cn_bp[7] += len;
+            continue;
+        }
+        if s.status == crate::io::CallStatus::Nocov {
+            continue; // accounted as uncalled by subtraction, as before
+        }
+        if s.log2_ratio < FLOOR_LOG2 {
+            continue; // no coverage, in a profile with no status column
+        }
         let cn = s.cn_state;
         if sex_set.contains(c.as_str()) && cn < 2 {
             cn_bp[2] += len;
@@ -256,11 +276,13 @@ pub fn build(
         }
     }
     let reference_bp: u64 = sizes.iter().map(|(_, l)| *l).sum();
-    let callable: u64 = cn_bp.iter().sum();
-    cn_bp[6] = reference_bp.saturating_sub(callable);
+    // Uncalled is what is left once everything accounted for is removed — including
+    // masked, which has its own bucket but is still part of the reference.
+    let accounted: u64 = cn_bp.iter().sum();
+    cn_bp[6] = reference_bp.saturating_sub(accounted);
     let base = reference_bp.max(1) as f64;
-    let mut cn_pct = [0.0f64; 7];
-    for i in 0..7 {
+    let mut cn_pct = [0.0f64; 8];
+    for i in 0..8 {
         cn_pct[i] = cn_bp[i] as f64 / base * 100.0;
     }
 

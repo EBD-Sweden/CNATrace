@@ -138,6 +138,61 @@ impl BedMask {
         n
     }
 
+    /// Refuse a mask that plainly belongs to a different genome.
+    ///
+    /// Chromosome names collide across assemblies — hg38 and mm10 both have chr1
+    /// through chr19 — so a mask matches by name whatever genome it came from. An
+    /// hg38 mask applied to a mouse run would mask real mouse sequence: hg38 chr1 is
+    /// 249.0 Mb against mm10's 195.5 Mb, so its intervals run off the end. The
+    /// website atlas masks human samples and the manuscript mouse samples are
+    /// unmasked, so both genomes are in play and the mistake is one flag away.
+    ///
+    /// The bins carry the answer: an interval starting past the last bin on its
+    /// chromosome cannot be describing this assembly.
+    pub fn check_fits<B: BinExtent>(&self, bins: &[B]) -> Result<()> {
+        let mut extent: BTreeMap<&str, u64> = BTreeMap::new();
+        for b in bins {
+            let e = extent.entry(b.chrom()).or_insert(0);
+            *e = (*e).max(b.end());
+        }
+        let mut overruns: Vec<(String, u64, u64)> = Vec::new();
+        for (chrom, ivs) in &self.intervals {
+            let Some(&last) = extent.get(chrom.as_str()) else {
+                continue; // absent chromosome: nothing to mask, not evidence of a mismatch
+            };
+            if let Some(&(s, e)) = ivs.iter().find(|(s, _)| *s >= last) {
+                let _ = e;
+                overruns.push((chrom.clone(), s, last));
+            }
+        }
+        if overruns.is_empty() {
+            return Ok(());
+        }
+        overruns.sort_by(|a, b| b.1.cmp(&a.1));
+        let detail: Vec<String> = overruns
+            .iter()
+            .take(3)
+            .map(|(c, s, last)| {
+                format!(
+                    "{c} masked from {:.1} Mb but ends at {:.1} Mb",
+                    *s as f64 / 1e6,
+                    *last as f64 / 1e6
+                )
+            })
+            .collect();
+        anyhow::bail!(
+            "the blacklist {} does not fit this profile's genome: {}.\n\
+             \x20 {} of {} masked chromosomes have intervals past the last bin, so this mask was\n\
+             \x20 almost certainly built for a different assembly. Chromosome names are shared\n\
+             \x20 between assemblies, so the mask would have been applied to the wrong coordinates.\n\
+             \x20 Use the mask built for this run's reference, or omit --blacklist.",
+            self.name,
+            detail.join("; "),
+            overruns.len(),
+            self.intervals.len()
+        );
+    }
+
     /// Mask at segment time, on already-corrected bins.
     ///
     /// The log2 is set to the sentinel so that any reader applying the usual
@@ -152,6 +207,31 @@ impl BedMask {
             }
         }
         n
+    }
+}
+
+/// Just enough of a bin to measure a chromosome's extent, so `check_fits` works on
+/// both `BinCount` (count stage) and `CorrectedBin` (segment stage).
+pub trait BinExtent {
+    fn chrom(&self) -> &str;
+    fn end(&self) -> u64;
+}
+
+impl BinExtent for BinCount {
+    fn chrom(&self) -> &str {
+        &self.chrom
+    }
+    fn end(&self) -> u64 {
+        self.end
+    }
+}
+
+impl BinExtent for CorrectedBin {
+    fn chrom(&self) -> &str {
+        &self.chrom
+    }
+    fn end(&self) -> u64 {
+        self.end
     }
 }
 
@@ -220,6 +300,41 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("end must be > start"), "{e}");
+    }
+
+    /// A human mask on a mouse run must fail, not silently mask real sequence.
+    #[test]
+    fn a_mask_from_the_wrong_genome_is_refused() {
+        // hg38 chr1 runs to 248.9 Mb; mm10 chr1 ends at 195.5 Mb.
+        let f = bed("chr1\t240000000\t241000000\n");
+        let m = BedMask::load(f.path().to_str().unwrap()).unwrap();
+        let mouse: Vec<CorrectedBin> = (0..10)
+            .map(|i| CorrectedBin {
+                chrom: "chr1".into(),
+                start: 195_000_000 + i * 50_000,
+                end: 195_050_000 + i * 50_000,
+                log2_ratio: 0.0,
+                status: BinStatus::Ok,
+            })
+            .collect();
+        let e = m.check_fits(&mouse).unwrap_err().to_string();
+        assert!(e.contains("does not fit"), "{e}");
+        assert!(e.contains("chr1"), "{e}");
+    }
+
+    #[test]
+    fn a_mask_that_fits_passes_and_an_absent_chromosome_is_not_a_mismatch() {
+        let f = bed("chr1\t100000\t200000\nchr99\t0\t1000\n");
+        let m = BedMask::load(f.path().to_str().unwrap()).unwrap();
+        let bins: Vec<CorrectedBin> = vec![CorrectedBin {
+            chrom: "chr1".into(),
+            start: 0,
+            end: 1_000_000,
+            log2_ratio: 0.0,
+            status: BinStatus::Ok,
+        }];
+        // chr99 is simply not in this profile; that is not evidence of a wrong mask.
+        m.check_fits(&bins).unwrap();
     }
 
     #[test]

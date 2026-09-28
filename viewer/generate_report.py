@@ -322,15 +322,25 @@ def primary_sex_chromosome(order):
     return None
 
 
-def load_tsv(path, fields):
+def load_tsv(path, fields, optional=()):
+    """Read a TSV into dicts, skipping rows that lack a *required* field.
+
+    `optional` names columns added in later versions: they default to '' when the
+    file predates them, rather than discarding the row. Without this, asking for the
+    v0.7.3 `status` column would silently drop every row of every older profile —
+    the report would render empty with no error.
+    """
     rows = []
     with open(path, newline='') as f:
         reader = csv.DictReader(f, delimiter='\t')
         for row in reader:
             try:
-                rows.append({k: conv(row[k]) for k, conv in fields.items()})
+                rec = {k: conv(row[k]) for k, conv in fields.items()}
             except (KeyError, ValueError):
                 continue
+            for k in optional:
+                rec[k] = row.get(k) or ''
+            rows.append(rec)
     return rows
 
 
@@ -394,7 +404,7 @@ def main():
     segments = load_tsv(profile_path, {
         'chrom': str, 'start': int, 'end': int,
         'log2_ratio': float, 'cn_state': int,
-    })
+    }, optional=('status',))
 
     # Named from the profile stem, so the bins that belong to *this* profile are the
     # ones drawn. A run whose bins were named after something else leaves this
@@ -482,16 +492,21 @@ def main():
     # — split chrX CN<2 into its own bucket (sex-chr hemizygosity, not somatic deletion)
     _std_chroms = set(chrom_order)
     # buckets: 0=auto hom-del, 1=auto del, 2=chrX del, 3=normal, 4=gain, 5=amp
-    _bp = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
+    _bp = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 7: 0}
     _primary_bp = 0   # the X (or Z) alone — the note's 'spans N% of chrX' needs it
     for s in segments:
         c = s['chrom'] if s['chrom'].startswith('chr') else 'chr' + s['chrom']
         if c not in _std_chroms:
             continue
-        if s['log2_ratio'] < -3.5:
-            continue
-        cn = s['cn_state']
         length = s['end'] - s['start']
+        # Declared masking is its own bucket. Checked before the sentinel test,
+        # because a masked row carries log2 -5 by design.
+        if s.get('status') == 'masked':
+            _bp[7] += length
+            continue
+        if s['log2_ratio'] < -3.5:
+            continue          # nocov rows and the -5 floor: uncalled, by subtraction
+        cn = s['cn_state']
         if c in sex_chroms and cn < 2:
             _bp[2] += length
             if c == sex_chrom:
@@ -506,8 +521,13 @@ def main():
     _callable_bp  = sum(_bp.values())
     _uncalled_bp  = max(0, _ref_total_bp - _callable_bp)
     _ref_base     = _ref_total_bp or 1
-    cn_dist = {k: v / _ref_base * 100 for k, v in _bp.items()}
-    cn_dist[6] = _uncalled_bp / _ref_base * 100
+    if model and model.get('cn_pct'):
+        # One implementation: the buckets were computed in render_model, from the
+        # same segments, and are handed over rather than recomputed here.
+        cn_dist = {i: v for i, v in enumerate(model['cn_pct'])}
+    else:
+        cn_dist = {k: v / _ref_base * 100 for k, v in _bp.items()}
+        cn_dist[6] = _uncalled_bp / _ref_base * 100
 
     chrx_loss_pct = cn_dist.get(2, 0)
     # What fraction of chrX *itself* is below CN 2. This is what separates the two
@@ -723,7 +743,11 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
     runtime    = summary.get('runtime_total_s', '')
 
     # CN distribution bar
-    # buckets: 0=auto hom-del, 1=auto del, 2=chrX hemizygosity, 3=normal, 4=gain, 5=amp, 6=uncalled
+    # buckets: 0=hom-del, 1=del, 2=sex-chr, 3=normal, 4=gain, 5=amp, 6=uncalled,
+    #          7=masked (blacklisted). Masked is deliberately neither a deletion nor
+    #          uncalled: "we declined to look" is a different statement from "nothing
+    #          was there", and conflating them is what produced the recurrent
+    #          pericentromeric CN 0/1 calls that the v0.7.3 mask removes.
     _bar_defs = [
         (0, '#1d4ed8', 'Hom. deletion, autosomal (CN=0)'),
         (1, '#93c5fd', 'Deletion, autosomal (CN=1)'),
@@ -732,6 +756,7 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
         (4, '#f87171', 'Gain (CN=3–4)'),
         (5, '#b91c1c', 'Amplification (CN≥5)'),
         (6, '#e5e7eb', 'Uncalled / unmappable'),
+        (7, '#6b7280', 'Masked (blacklisted, not evidence)'),
     ]
     _segs_html = ''
     _leg_html  = ''
