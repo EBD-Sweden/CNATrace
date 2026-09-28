@@ -161,6 +161,7 @@ pub fn run_final_benchmark(
             &corrected,
             segment::DEFAULT_T_THRESHOLD,
             segment::DEFAULT_MIN_BINS,
+            segment::DEFAULT_MIN_GAP_BINS,
         )?;
         let calls = call::call_cn(&segments)?;
         let elapsed = t_start.elapsed().as_secs_f64();

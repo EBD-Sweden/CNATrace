@@ -15,6 +15,11 @@ pub struct BinCount {
     pub end: u64,
     pub count: u64,
     pub gc: f64, // filled in by gc_correct, 0.0 before that step
+    /// Why this bin was excluded, if it was. Set by `--blacklist` and
+    /// `--min-bin-depth-fraction`, and carried through GC correction so the reason
+    /// survives into cn_bins.tsv instead of collapsing to a bare -5 sentinel.
+    #[serde(default)]
+    pub status: BinStatus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -23,6 +28,51 @@ pub struct CorrectedBin {
     pub start: u64,
     pub end: u64,
     pub log2_ratio: f64,
+    /// Appended in v0.7.3, always last, and `default` so a pre-v0.7.3
+    /// cn_bins.tsv (four columns) still deserialises — every bin in such a file
+    /// is read as `ok`, which is what it meant.
+    #[serde(default)]
+    pub status: BinStatus,
+}
+
+/// Why a bin carries no usable evidence.
+///
+/// Before v0.7.3 every excluded bin was written as the bare `-5.0` sentinel, so a
+/// blacklisted pericentromere and a genuine assembly gap were indistinguishable in
+/// every output. They are excluded for different reasons and belong in different
+/// coverage buckets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BinStatus {
+    /// Usable evidence.
+    #[default]
+    Ok,
+    /// Overlaps a `--blacklist` interval: not evidence, by declaration.
+    Masked,
+    /// No reads: assembly gap, unmappable repeat, absent chromosome.
+    Nocov,
+    /// Zeroed by `--min-bin-depth-fraction`.
+    Lowdepth,
+}
+
+impl BinStatus {
+    /// Does this bin contribute evidence to the GC fit, the median and CBS?
+    pub fn is_usable(self) -> bool {
+        matches!(self, BinStatus::Ok)
+    }
+}
+
+/// What a row of cn_profile.tsv represents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum CallStatus {
+    /// A CBS/HMM segment with a copy-number call.
+    #[default]
+    Called,
+    /// A run of blacklisted bins, long enough to cut the segment.
+    Masked,
+    /// A run of no-coverage or low-depth bins, long enough to cut the segment.
+    Nocov,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,6 +82,10 @@ pub struct Segment {
     pub end: u64,
     pub log2_ratio: f64,
     pub num_bins: usize,
+    /// `Called` for a real segment; `Masked`/`Nocov` for an excluded span that was
+    /// long enough to cut the segmentation.
+    #[serde(default)]
+    pub status: CallStatus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,6 +95,14 @@ pub struct CnCall {
     pub end: u64,
     pub log2_ratio: f64,
     pub cn_state: i32,
+    /// Appended in v0.7.3, always last, `default` for older files.
+    ///
+    /// Masked and nocov rows carry `log2_ratio = -5.0` and `cn_state = -1`
+    /// deliberately: every existing reader treats log2 < -3.5 as uncalled, so an
+    /// old reader cannot mistake one for a homozygous deletion. `cn_state = -1`
+    /// alone would be clamped to CN 0 by importers.
+    #[serde(default)]
+    pub status: CallStatus,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -272,12 +334,14 @@ mod tests {
             end: 50,
             count: 10,
             gc: 0.42,
+            status: BinStatus::Ok,
         }];
         let corrected = vec![CorrectedBin {
             chrom: "chr1".to_string(),
             start: 0,
             end: 50,
             log2_ratio: 0.25,
+            status: BinStatus::Ok,
         }];
         let segments = vec![Segment {
             chrom: "chr1".to_string(),
@@ -285,6 +349,7 @@ mod tests {
             end: 50,
             log2_ratio: 0.25,
             num_bins: 1,
+            status: CallStatus::Called,
         }];
         let calls = vec![CnCall {
             chrom: "chr1".to_string(),
@@ -292,6 +357,7 @@ mod tests {
             end: 50,
             log2_ratio: 0.25,
             cn_state: 2,
+            status: CallStatus::Called,
         }];
 
         let counts_path = tmp_path("counts");

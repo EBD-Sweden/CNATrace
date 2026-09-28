@@ -1,3 +1,4 @@
+use crate::io::BinStatus;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom};
@@ -84,6 +85,7 @@ pub fn read_hic_counts(path: &str, target_bin_size: u64) -> Result<Vec<BinCount>
                 end,
                 count: count.max(0.0).round() as u64,
                 gc: 0.0,
+                status: BinStatus::Ok,
             });
         }
     }

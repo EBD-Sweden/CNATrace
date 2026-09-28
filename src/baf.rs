@@ -30,6 +30,7 @@
 //!       CN≤1              → DELETION
 //! Segments with too few SNPs to judge are reported with baf_call = NA.
 
+use crate::io::CallStatus;
 use anyhow::{bail, Context, Result};
 use std::collections::HashMap;
 use std::fs::File;
@@ -415,6 +416,7 @@ mod tests {
             end,
             log2_ratio: 0.0,
             cn_state,
+            status: CallStatus::Called,
         }
     }
 

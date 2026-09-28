@@ -1,3 +1,4 @@
+use crate::io::BinStatus;
 use anyhow::{bail, Context, Result};
 use hdf5::types::{FixedAscii, TypeDescriptor as TD, VarLenAscii, VarLenUnicode};
 use hdf5::{File, Group};
@@ -135,6 +136,7 @@ fn read_cool_group_counts(group: &Group) -> Result<Vec<BinCount>> {
             end: bin_end[idx],
             count: scaled.max(0.0) as u64,
             gc: 0.0,
+            status: BinStatus::Ok,
         });
     }
 

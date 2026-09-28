@@ -9,6 +9,7 @@ name = "cnunify"
 path = "src/main.rs"
 
 [dependencies]
+md-5 = "0.10"
 rust-htslib = "0.47"
 clap        = { version = "4", features = ["derive"] }
 csv         = "1.3"

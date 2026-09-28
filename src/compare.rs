@@ -8,7 +8,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::io::{read_cn_calls, CnCall};
+use crate::io::{read_cn_calls, CallStatus, CnCall};
 
 /// Bins with log2_ratio below this in either profile are dropped (mappability floor).
 const LOG2_FLOOR: f64 = -3.5;
@@ -290,6 +290,7 @@ mod tests {
             end,
             log2_ratio: log2,
             cn_state: cn,
+            status: CallStatus::Called,
         }
     }
 

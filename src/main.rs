@@ -16,6 +16,7 @@ mod genome;
 mod grid_search;
 mod hic;
 mod io;
+mod mask;
 mod render_model;
 mod report;
 mod report_plotly;
@@ -248,6 +249,10 @@ enum Commands {
         /// --cool / --hic inputs.
         #[arg(long, default_value = "0")]
         min_mapq: u8,
+        /// Cut a segment wherever this many consecutive bins are excluded (masked,
+        /// no-coverage or depth-floored). Shorter runs stay inside their segment.
+        #[arg(long, default_value = "10")]
+        min_gap_bins: usize,
         /// ENCODE-format blacklist BED file. Bins overlapping blacklisted regions
         /// are zeroed before GC correction. Not recommended for CN calling —
         /// benchmarking shows blacklist masking reduces accuracy across all assays.
@@ -375,6 +380,19 @@ enum Commands {
         /// best preserved (--segmenter hmm only).
         #[arg(long, default_value = "0.999")]
         hmm_self_trans: f64,
+        /// BED of regions that are not evidence: bins overlapping them are excluded
+        /// from segmentation and reported as "masked", in their own coverage bucket.
+        ///
+        /// Applying the mask here rather than at count time is what lets an existing
+        /// result be re-segmented from its retained cn_bins.tsv, with no BAM. The
+        /// median was fitted upstream with those bins included; measured on 40 runs
+        /// that shifts the median log2 by ~0.01.
+        #[arg(long)]
+        blacklist: Option<String>,
+        /// Cut a segment wherever this many consecutive bins are excluded (masked,
+        /// no-coverage or depth-floored). Shorter runs stay inside their segment.
+        #[arg(long, default_value = "10")]
+        min_gap_bins: usize,
     },
 
     /// Step 4 – assign discrete CN states to segments
@@ -591,6 +609,7 @@ fn main() -> Result<()> {
             min_mapq,
             gc_bias_threshold,
             blacklist,
+            min_gap_bins,
             min_bin_depth_fraction,
             peaks,
             t_threshold,
@@ -709,7 +728,6 @@ timepoints for CN inference and interpret results with caution."
             // C2: blacklist masking
             let mut counts = counts;
             if let Some(ref bl_path) = blacklist {
-                eprintln!("      Warning: --blacklist reduces CN calling accuracy and is not recommended. See docs.");
                 count::apply_blacklist(&mut counts, bl_path)?;
             }
             // C3: low-coverage bin filtering
@@ -765,7 +783,7 @@ timepoints for CN inference and interpret results with caution."
                 segment::segment_hmm(&corrected, hmm_states, hmm_iters, hmm_self_trans)?
             } else {
                 eprintln!("[3/4] CBS segmentation (t={t_threshold}, min_bins={min_bins})…");
-                segment::segment(&corrected, t_threshold, min_bins)?
+                segment::segment(&corrected, t_threshold, min_bins, min_gap_bins)?
             };
             let stage_segment_s = stage_start.elapsed().as_secs_f64();
             eprintln!("      {} segments", segments.len());
@@ -922,12 +940,28 @@ timepoints for CN inference and interpret results with caution."
             hmm_states,
             hmm_iters,
             hmm_self_trans,
+            blacklist,
+            min_gap_bins,
         } => {
-            let bins = io::read_corrected(&corrected)?;
+            let mut bins = io::read_corrected(&corrected)?;
+            // The retroactive path: mask an existing result from its retained
+            // cn_bins.tsv, no BAM required.
+            if let Some(ref bl) = blacklist {
+                let bm = mask::BedMask::load(bl)?;
+                let n = bm.apply_to_bins(&mut bins);
+                eprintln!(
+                    "      blacklist {} ({}): {} intervals, {:.1} Mb -> {n} / {} bins masked",
+                    bm.name,
+                    &bm.md5[..8],
+                    bm.n_intervals,
+                    bm.total_bp as f64 / 1e6,
+                    bins.len()
+                );
+            }
             let segments = if segmenter == "hmm" {
                 segment::segment_hmm(&bins, hmm_states, hmm_iters, hmm_self_trans)?
             } else {
-                segment::segment(&bins, t_threshold, min_bins)?
+                segment::segment(&bins, t_threshold, min_bins, min_gap_bins)?
             };
             eprintln!("{} segments", segments.len());
             io::write_segments(&output, &segments)?;
@@ -1125,6 +1159,7 @@ mod tests {
                 end: 1,
                 log2_ratio: -2.0,
                 cn_state: 0,
+                status: io::CallStatus::Called,
             },
             io::CnCall {
                 chrom: "chr1".into(),
@@ -1132,6 +1167,7 @@ mod tests {
                 end: 2,
                 log2_ratio: -0.8,
                 cn_state: 1,
+                status: io::CallStatus::Called,
             },
             io::CnCall {
                 chrom: "chr1".into(),
@@ -1139,6 +1175,7 @@ mod tests {
                 end: 3,
                 log2_ratio: 0.0,
                 cn_state: 2,
+                status: io::CallStatus::Called,
             },
             io::CnCall {
                 chrom: "chr1".into(),
@@ -1146,6 +1183,7 @@ mod tests {
                 end: 4,
                 log2_ratio: 0.5,
                 cn_state: 3,
+                status: io::CallStatus::Called,
             },
             io::CnCall {
                 chrom: "chr1".into(),
@@ -1153,6 +1191,7 @@ mod tests {
                 end: 5,
                 log2_ratio: 1.0,
                 cn_state: 4,
+                status: io::CallStatus::Called,
             },
             io::CnCall {
                 chrom: "chr1".into(),
@@ -1160,6 +1199,7 @@ mod tests {
                 end: 6,
                 log2_ratio: 2.0,
                 cn_state: 6,
+                status: io::CallStatus::Called,
             },
         ];
 

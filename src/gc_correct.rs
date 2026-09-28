@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 
-use crate::io::{BinCount, CorrectedBin};
+use crate::io::{BinCount, BinStatus, CorrectedBin};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Method selector
@@ -617,11 +617,20 @@ fn to_log2_ratios(bins: &[BinCount], corrected: &[f64]) -> Result<Vec<CorrectedB
             } else {
                 (c / med).log2().clamp(-5.0, 5.0)
             };
+            // Carry the exclusion reason. A bin the user blacklisted and a bin with
+            // no reads both land on -5, and before v0.7.3 that was all the output
+            // said — so a masked pericentromere was indistinguishable from an
+            // assembly gap in every downstream consumer.
+            let status = match b.status {
+                BinStatus::Ok if b.count == 0 || c <= 0.0 => BinStatus::Nocov,
+                other => other,
+            };
             CorrectedBin {
                 chrom: b.chrom.clone(),
                 start: b.start,
                 end: b.end,
                 log2_ratio: log2,
+                status,
             }
         })
         .collect())
@@ -1132,6 +1141,7 @@ mod tests {
             end: i * 100 + 100,
             count: c as u64,
             gc: 0.5,
+            status: BinStatus::Ok,
         };
         // Two depth regimes, each with real bin-to-bin scatter.
         let mut bins = Vec::new();
@@ -1215,6 +1225,7 @@ mod tests {
                 end: 50,
                 count: 10,
                 gc: 0.0,
+                status: BinStatus::Ok,
             },
             BinCount {
                 chrom: "chr1".into(),
@@ -1222,6 +1233,7 @@ mod tests {
                 end: 100,
                 count: 20,
                 gc: 0.0,
+                status: BinStatus::Ok,
             },
             BinCount {
                 chrom: "chr1".into(),
@@ -1229,6 +1241,7 @@ mod tests {
                 end: 150,
                 count: 0,
                 gc: 0.0,
+                status: BinStatus::Ok,
             },
         ];
         let corrected = to_log2_ratios(&bins, &[1.0, 2.0, 0.0]).unwrap();
@@ -1266,6 +1279,7 @@ mod tests {
                 end: 50,
                 count: 10,
                 gc: 0.0,
+                status: BinStatus::Ok,
             },
             BinCount {
                 chrom: "2".into(),
@@ -1273,6 +1287,7 @@ mod tests {
                 end: 50,
                 count: 20,
                 gc: 0.0,
+                status: BinStatus::Ok,
             },
         ];
         let mut seqs: HashMap<String, Vec<u8>> = HashMap::new();

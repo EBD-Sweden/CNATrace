@@ -21,7 +21,7 @@ use anyhow::Result;
 use crate::call;
 use crate::count;
 use crate::gc_correct::{gc_correct_with_seqs, load_fasta, GcMethod};
-use crate::io::{self, CnCall};
+use crate::io::{self, CallStatus, CnCall};
 use crate::segment;
 
 const METHODS: &[GcMethod] = &[
@@ -83,6 +83,7 @@ pub fn run_benchmark(
             &corrected,
             segment::DEFAULT_T_THRESHOLD,
             segment::DEFAULT_MIN_BINS,
+            segment::DEFAULT_MIN_GAP_BINS,
         )?;
         let calls = call::call_cn(&segments)?;
         let elapsed = t_start.elapsed().as_secs_f64();
@@ -275,6 +276,7 @@ mod tests {
             end,
             log2_ratio,
             cn_state,
+            status: CallStatus::Called,
         }
     }
 

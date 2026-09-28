@@ -162,6 +162,7 @@ pub fn run_hmm_search(
             &corrected,
             segment::DEFAULT_T_THRESHOLD,
             segment::DEFAULT_MIN_BINS,
+            segment::DEFAULT_MIN_GAP_BINS,
         )?;
         let calls = call::call_cn(&segments)?;
         let elapsed = t_start.elapsed().as_secs_f64();
@@ -273,6 +274,7 @@ pub fn run_grid_search(
                 &corrected,
                 segment::DEFAULT_T_THRESHOLD,
                 segment::DEFAULT_MIN_BINS,
+                segment::DEFAULT_MIN_GAP_BINS,
             )?;
             let calls = call::call_cn(&segments)?;
             let elapsed = t_start.elapsed().as_secs_f64();

@@ -15,6 +15,7 @@
 /// Post-count filters (call in order after count_reads):
 ///   C2  apply_blacklist  — zero out ENCODE-blacklisted bins
 ///   C3  filter_low_coverage — zero out bins below a depth fraction of the median
+use crate::io::BinStatus;
 use anyhow::{Context, Result};
 use rust_htslib::bam::{self, Read};
 use std::collections::BTreeMap;
@@ -102,6 +103,7 @@ pub fn count_reads(bam_path: &str, bin_size: u64, min_mapq: u8) -> Result<Vec<Bi
                 end,
                 count: 0,
                 gc: 0.0,
+                status: BinStatus::Ok,
             });
             index_map.insert((tid, start), idx);
             start += bin_size;
@@ -138,51 +140,18 @@ pub fn count_reads(bam_path: &str, bin_size: u64, min_mapq: u8) -> Result<Vec<Bi
 /// C2: zero out bins that overlap an ENCODE-style blacklist BED file.
 /// Any bin with ANY overlap with a blacklisted region has its count set to 0.
 /// Must be called after count_reads(), before GC correction.
-pub fn apply_blacklist(bins: &mut Vec<BinCount>, blacklist_path: &str) -> Result<()> {
-    let file = File::open(blacklist_path)
-        .with_context(|| format!("Cannot open blacklist BED: {}", blacklist_path))?;
-    let reader = BufReader::new(file);
-
-    // Build per-chrom sorted interval list
-    let mut intervals: HashMap<String, Vec<(u64, u64)>> = HashMap::new();
-    for line in reader.lines() {
-        let line = line?;
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let cols: Vec<&str> = line.splitn(4, '\t').collect();
-        if cols.len() < 3 {
-            continue;
-        }
-        let chrom = cols[0].to_string();
-        let start: u64 = cols[1]
-            .parse()
-            .with_context(|| format!("Bad BED start: {line}"))?;
-        let end: u64 = cols[2]
-            .parse()
-            .with_context(|| format!("Bad BED end: {line}"))?;
-        intervals.entry(chrom).or_default().push((start, end));
-    }
-    for v in intervals.values_mut() {
-        v.sort_unstable();
-    }
-
-    let mut n_masked = 0usize;
-    for bin in bins.iter_mut() {
-        if let Some(ivs) = intervals.get(&bin.chrom) {
-            // All intervals with start < bin.end are candidates for overlap;
-            // among those, overlap exists if any has end > bin.start.
-            let upper = ivs.partition_point(|(rs, _)| *rs < bin.end);
-            if ivs[..upper].iter().any(|(_, re)| *re > bin.start) {
-                bin.count = 0;
-                n_masked += 1;
-            }
-        }
-    }
+/// Mask at count time. Delegates to the shared loader in `mask.rs` so the two
+/// application points cannot drift apart.
+pub fn apply_blacklist(bins: &mut [BinCount], blacklist_path: &str) -> Result<()> {
+    let m = crate::mask::BedMask::load(blacklist_path)?;
+    let n = m.apply_to_counts(bins);
     eprintln!(
-        "      C2 blacklist: {} / {} bins masked",
-        n_masked,
+        "      blacklist {} ({}): {} intervals, {:.1} Mb -> {} / {} bins masked",
+        m.name,
+        &m.md5[..8],
+        m.n_intervals,
+        m.total_bp as f64 / 1e6,
+        n,
         bins.len()
     );
     Ok(())

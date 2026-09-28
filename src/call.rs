@@ -9,7 +9,7 @@
 ///   log2 >  1.30  → CN 5+ (high-level amplification)
 use anyhow::Result;
 
-use crate::io::{CnCall, Segment};
+use crate::io::{CallStatus, CnCall, Segment};
 
 fn log2_to_cn(log2: f64) -> i32 {
     if log2 < -1.10 {
@@ -28,17 +28,33 @@ fn log2_to_cn(log2: f64) -> i32 {
 }
 
 pub fn call_cn(segments: &[Segment]) -> Result<Vec<CnCall>> {
-    let calls = segments
+    Ok(segments
         .iter()
-        .map(|s| CnCall {
-            chrom: s.chrom.clone(),
-            start: s.start,
-            end: s.end,
-            log2_ratio: (s.log2_ratio * 1000.0).round() / 1000.0,
-            cn_state: log2_to_cn(s.log2_ratio),
+        .map(|s| {
+            // Masked and no-coverage spans are carried through as rows, not calls.
+            // cn_state = -1 with the -5 sentinel: -1 alone would be clamped to CN 0
+            // by importers, and the sentinel is what every existing reader already
+            // treats as uncalled.
+            if s.status != CallStatus::Called {
+                return CnCall {
+                    chrom: s.chrom.clone(),
+                    start: s.start,
+                    end: s.end,
+                    log2_ratio: -5.0,
+                    cn_state: -1,
+                    status: s.status,
+                };
+            }
+            CnCall {
+                chrom: s.chrom.clone(),
+                start: s.start,
+                end: s.end,
+                log2_ratio: (s.log2_ratio * 1000.0).round() / 1000.0,
+                cn_state: log2_to_cn(s.log2_ratio),
+                status: CallStatus::Called,
+            }
         })
-        .collect();
-    Ok(calls)
+        .collect())
 }
 
 #[cfg(test)]
@@ -52,6 +68,7 @@ mod tests {
             end: 50_000,
             log2_ratio,
             num_bins: 1,
+            status: CallStatus::Called,
         }
     }
 

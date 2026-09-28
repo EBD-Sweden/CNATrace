@@ -11,6 +11,7 @@
 //! `<sample>.run_summary.json` rename, and non-numeric chromosome names. Each of
 //! those shipped as a bug on whichever engine was forgotten.
 
+use crate::io::CallStatus;
 use anyhow::{bail, Result};
 use serde::Serialize;
 
@@ -305,6 +306,7 @@ mod tests {
             end,
             log2_ratio: log2,
             cn_state: cn,
+            status: CallStatus::Called,
         }
     }
 
