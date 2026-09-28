@@ -118,8 +118,9 @@ gaps such as the chrX centromere. chrY is 1.84% of hg38 against a median uncalle
 
 A chromosome whose called sequence covers less than 10% of its length is now counted as
 reduced dosage in the sex-chromosome bucket. A gap *inside* a chromosome that is
-otherwise called is not. The threshold is not delicate: measured on a female line, chrY
-is 0.2% called and every present chromosome is above 90%.
+otherwise called is not. The threshold is not delicate: measured on real runs chrY is
+0.1-0.2% called, while the lowest present chromosome is 64.7% (chr22, on a run with a
+9.4% mask applied) — a margin of more than six times.
 
 This only takes effect on profiles regenerated under v0.8.0. In v0.7.2-dev a chromosome
 with no usable bins emitted no rows at all, so there is nothing in an existing profile

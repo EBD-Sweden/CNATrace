@@ -253,8 +253,8 @@ pub fn build(
     // all": chrY in a female line still picks up a bin or two of mismapped reads near
     // the pseudoautosomal boundary, and one 100 kb segment out of 57.2 Mb must not
     // make the chromosome present. The separation is wide enough that the exact cut
-    // does not matter — measured on a female line, chrY is 0.2% called and every
-    // present chromosome is above 90%.
+    // does not matter: measured on real runs chrY is 0.1-0.2% called, while the lowest
+    // present chromosome is 64.7% (chr22, on a run with a 9.4% mask applied).
     const ABSENT_MAX_CALLED_SHARE: f64 = 0.10;
     let absent: std::collections::HashSet<&str> = {
         let mut called_bp: std::collections::HashMap<String, u64> =

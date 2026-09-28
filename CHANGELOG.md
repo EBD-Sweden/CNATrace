@@ -60,7 +60,9 @@ fell into "Uncalled / unmappable" along with genuine gaps like the chrX centrome
 chrY is 1.84% of hg38 against a median uncalled of 3.40% across 2,241 runs, so roughly
 half that figure was correct biology. A chromosome whose called sequence covers less
 than 10% of its length is now counted as reduced dosage in the sex-chromosome bucket;
-a gap inside a chromosome that is otherwise called is not.
+a gap inside a chromosome that is otherwise called is not. The threshold has a wide
+margin: measured on real runs chrY is 0.1-0.2% called and the lowest present
+chromosome is 64.7%.
 
 **`run_summary.json` records the mask**: `mask_file`, `mask_md5`, `mask_n_intervals`,
 `mask_total_bp`, `masked_bp` and `masked_frac`, with `mask_file` and the md5 also shown
