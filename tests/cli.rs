@@ -622,3 +622,73 @@ fn per_bin_output_is_on_by_default_and_can_be_turned_off() {
         );
     }
 }
+
+/// Re-segmenting with a mask must record which mask it used.
+///
+/// The retroactive path (`segment --blacklist` from a retained cn_bins.tsv, no BAM)
+/// produces a result whose mask is otherwise written down nowhere. Since "masked" means
+/// whatever the supplied panel said it means, a profile that cannot name its panel
+/// cannot be interpreted — two masks of different provenance give the same-looking file.
+/// The input's own summary is carried forward so the assembly lengths and sample
+/// identity survive the re-segmentation too.
+#[test]
+fn resegmenting_with_a_mask_records_the_mask_and_carries_the_summary_forward() {
+    let dir = tempdir().unwrap();
+    let bins = dir.path().join("S.cn_bins.tsv");
+    let mask = dir.path().join("panel.bed");
+    let segs = dir.path().join("S.seg.tsv");
+
+    let mut rows = String::from("chrom\tstart\tend\tlog2_ratio\n");
+    for i in 0..40u64 {
+        rows += &format!("chr1\t{}\t{}\t0.0\n", i * 50_000, (i + 1) * 50_000);
+    }
+    fs::write(&bins, rows).unwrap();
+    // 15 bins, past --min-gap-bins 10, so it cuts and is reported
+    fs::write(&mask, "chr1\t500000\t1250000\n").unwrap();
+    // the summary the original run left beside the bins
+    fs::write(
+        dir.path().join("S.run_summary.json"),
+        r#"{"sample_id":"S","input_type":"bam","input_path":"/data/S.bam",
+            "fasta":"/ref/mm10.fa","reference":"mm10","bin_size":50000,
+            "method":"loess","output_profile":"old","n_bins":40,"n_segments":1,
+            "n_calls":1,"chrom_lengths":{"chr1":2000000}}"#,
+    )
+    .unwrap();
+
+    Command::cargo_bin("cnunify")
+        .unwrap()
+        .args([
+            "segment",
+            "--corrected",
+            bins.to_str().unwrap(),
+            "--blacklist",
+            mask.to_str().unwrap(),
+            "--output",
+            segs.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    let written = dir.path().join("S.run_summary.json");
+    let text = fs::read_to_string(&written).unwrap();
+    assert!(
+        text.contains("\"mask_file\": \"panel.bed\""),
+        "the mask must be named in the summary; got:\n{text}"
+    );
+    assert!(
+        text.contains("\"mask_md5\""),
+        "the md5 identifies the panel"
+    );
+    assert!(
+        text.contains("\"masked_bp\": 750000"),
+        "masked_bp is measured over bins; got:\n{text}"
+    );
+    assert!(
+        text.contains("\"chr1\": 2000000"),
+        "the input's chrom_lengths must survive, or the report loses the assembly"
+    );
+    assert!(
+        text.contains("\"sample_id\": \"S\""),
+        "sample identity must survive the re-segmentation"
+    );
+}

@@ -88,6 +88,55 @@ fn infer_sample_id(input_path: &str) -> String {
 /// Only args needing it are quoted, so the common case stays readable. Paths with
 /// spaces and glob characters are the ones that matter — an unquoted replay of
 /// those silently runs against different inputs.
+/// `<stem>.run_summary.json` beside the given file, which is where `report` looks.
+///
+/// `segment` cannot know what the eventual profile will be called, so it names the
+/// summary after its own output. Following the documented recipe — `segment --output
+/// X.seg.tsv` then `call --output X.cn_profile.tsv` — puts the two beside each other
+/// with the same stem, which is what `report` resolves.
+fn summary_path_for(output: &str) -> std::path::PathBuf {
+    let p = std::path::Path::new(output);
+    let dir = p.parent().unwrap_or_else(|| std::path::Path::new("."));
+    // Strip compound extensions (`X.seg.tsv`, `X.cn_profile.tsv`) down to the sample stem
+    // so a re-segmentation lands on the same name the original run used.
+    let mut stem = p.file_name().and_then(|f| f.to_str()).unwrap_or("out");
+    for suffix in [
+        ".seg.tsv",
+        ".segments.tsv",
+        ".cn_profile.tsv",
+        ".cn_bins.tsv",
+        ".tsv",
+    ] {
+        if let Some(base) = stem.strip_suffix(suffix) {
+            stem = base;
+            break;
+        }
+    }
+    dir.join(format!("{stem}.run_summary.json"))
+}
+
+/// The summary belonging to a `cn_bins.tsv`, if one sits beside it.
+///
+/// Read leniently and on a best-effort basis: this is provenance, so a summary that
+/// cannot be parsed must not fail the segmentation the user actually asked for.
+fn carry_forward_summary(corrected: &str) -> Option<io::RunSummary> {
+    let path = summary_path_for(corrected);
+    let candidates = [
+        path.clone(),
+        path.parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join("run_summary.json"),
+    ];
+    for c in candidates {
+        if let Ok(text) = std::fs::read_to_string(&c) {
+            if let Ok(s) = serde_json::from_str::<io::RunSummary>(&text) {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
 fn shell_quoted_argv() -> String {
     std::env::args()
         .map(|a| {
@@ -980,6 +1029,7 @@ timepoints for CN inference and interpret results with caution."
             let mut bins = io::read_corrected(&corrected)?;
             // The retroactive path: mask an existing result from its retained
             // cn_bins.tsv, no BAM required.
+            let mut seg_mask: Option<mask::BedMask> = None;
             if let Some(ref bl) = blacklist {
                 let bm = mask::BedMask::load(bl)?;
                 bm.check_fits(&bins)?;
@@ -992,7 +1042,14 @@ timepoints for CN inference and interpret results with caution."
                     bm.total_bp as f64 / 1e6,
                     bins.len()
                 );
+                seg_mask = Some(bm);
             }
+            let masked_bp: u64 = bins
+                .iter()
+                .filter(|b| b.status == io::BinStatus::Masked)
+                .map(|b| b.end.saturating_sub(b.start))
+                .sum();
+            let binned_bp: u64 = bins.iter().map(|b| b.end.saturating_sub(b.start)).sum();
             let segments = if segmenter == "hmm" {
                 segment::segment_hmm(&bins, hmm_states, hmm_iters, hmm_self_trans)?
             } else {
@@ -1001,6 +1058,40 @@ timepoints for CN inference and interpret results with caution."
             eprintln!("{} segments", segments.len());
             io::write_segments(&output, &segments)?;
             eprintln!("→ {output}");
+
+            // Provenance for the retroactive path. Re-segmenting produces a result whose
+            // mask is otherwise unrecorded anywhere: `masked` means whatever the panel
+            // said, so a profile that cannot name its panel cannot be read. The input's
+            // own summary is carried forward when one sits beside it, so the new result
+            // keeps its assembly lengths and sample identity instead of losing them.
+            if let Some(mut sum) = carry_forward_summary(&corrected) {
+                sum.cnunify_version = env!("CARGO_PKG_VERSION").to_string();
+                sum.command_line = shell_quoted_argv();
+                sum.n_segments = segments.len();
+                sum.cbs_t = t_threshold;
+                sum.cbs_min_bins = min_bins;
+                sum.output_profile = output.clone();
+                sum.masked_bp = masked_bp;
+                sum.masked_frac = if binned_bp > 0 {
+                    masked_bp as f64 / binned_bp as f64
+                } else {
+                    0.0
+                };
+                if let Some(ref m) = seg_mask {
+                    sum.mask_file = Some(m.name.clone());
+                    sum.mask_md5 = Some(m.md5.clone());
+                    sum.mask_n_intervals = Some(m.n_intervals);
+                    sum.mask_total_bp = Some(m.total_bp);
+                }
+                let sum_path = summary_path_for(&output);
+                io::write_run_summary_json(&sum_path, &sum)?;
+                eprintln!("→ {} (provenance)", sum_path.display());
+            } else {
+                eprintln!(
+                    "      note: no run_summary.json beside {corrected}, so this result \
+                     records no mask or assembly provenance"
+                );
+            }
         }
 
         Commands::Call { segments, output } => {
