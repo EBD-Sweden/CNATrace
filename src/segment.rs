@@ -209,23 +209,10 @@ pub fn segment(
                 i += 1;
             }
             let gap = &chrom_bins[start..i];
-            if min_gap_bins > 0 && gap.len() >= min_gap_bins {
+            let cut_eligible = gap.iter().filter(|b| cuts_segment(b)).count();
+            if min_gap_bins > 0 && cut_eligible >= min_gap_bins {
                 flush(&mut segments, chrom, &mut run, &mut run_level);
-                segments.push(Segment {
-                    chrom: chrom.clone(),
-                    start: gap[0].start,
-                    end: gap[gap.len() - 1].end,
-                    // The sentinel is deliberate: every existing reader treats
-                    // log2 < -3.5 as uncalled, so an old reader cannot mistake this
-                    // row for a homozygous deletion.
-                    log2_ratio: -5.0,
-                    num_bins: gap.len(),
-                    status: if gap.iter().any(|b| b.status == BinStatus::Masked) {
-                        CallStatus::Masked
-                    } else {
-                        CallStatus::Nocov
-                    },
-                });
+                emit_gap_rows(gap, chrom, &mut segments);
             }
             // a short run is skipped but does not cut the segment
         }
@@ -233,6 +220,63 @@ pub fn segment(
     }
 
     Ok(segments)
+}
+
+/// Does this excluded bin justify cutting a segment?
+///
+/// Masked and no-coverage bins do. A depth-floored bin does not: it is excluded from
+/// the evidence but absorbed, as in 0.7.2-dev. The floor is sample-relative, so the
+/// same --min-bin-depth-fraction removes different regions in a 10M- and a 200M-read
+/// library, and cut points that moved with sequencing depth would not be comparable
+/// across an atlas.
+///
+/// `Ok` counts because of where it comes from: a pre-v0.7.3 `cn_bins.tsv` has no
+/// status column, so every bin in it reads as `Ok` and a no-coverage bin is only
+/// recognisable by its sentinel. In a fresh run a zero-read bin is labelled `Nocov`,
+/// so an `Ok` bin never reaches the sentinel and this arm is never taken.
+fn cuts_segment(b: &CorrectedBin) -> bool {
+    matches!(
+        b.status,
+        BinStatus::Masked | BinStatus::Nocov | BinStatus::Ok
+    )
+}
+
+/// Emit a cut region as one row per reason, splitting where the reason changes.
+///
+/// A blacklist interval often overlaps a genuine assembly gap, and the two are
+/// different claims: "you declared this not-evidence" and "there was nothing here".
+/// Reporting the union under whichever label happened to win would lose that.
+/// Depth-floored stretches get no row — they are absorbed, as in 0.7.2-dev.
+fn emit_gap_rows(gap: &[&CorrectedBin], chrom: &str, out: &mut Vec<Segment>) {
+    let reason = |b: &CorrectedBin| match b.status {
+        BinStatus::Masked => Some(CallStatus::Masked),
+        BinStatus::Nocov => Some(CallStatus::Nocov),
+        // Ok with the sentinel: a pre-v0.7.3 cn_bins.tsv, which carries no status
+        // column. It meant no coverage.
+        BinStatus::Ok => Some(CallStatus::Nocov),
+        BinStatus::Lowdepth => None,
+    };
+    let mut i = 0usize;
+    while i < gap.len() {
+        let r = reason(gap[i]);
+        let start = i;
+        while i < gap.len() && reason(gap[i]) == r {
+            i += 1;
+        }
+        if let Some(status) = r {
+            out.push(Segment {
+                chrom: chrom.to_string(),
+                start: gap[start].start,
+                end: gap[i - 1].end,
+                // The sentinel is deliberate: every existing reader treats
+                // log2 < -3.5 as uncalled, so an old reader cannot mistake this row
+                // for a homozygous deletion.
+                log2_ratio: -5.0,
+                num_bins: i - start,
+                status,
+            });
+        }
+    }
 }
 
 /// Report the long excluded runs on a chromosome that has no usable bins at all —
@@ -251,19 +295,9 @@ fn emit_gaps(bins: &[&CorrectedBin], min_gap_bins: usize, chrom: &str, out: &mut
             i += 1;
         }
         let gap = &bins[start..i];
-        if gap.len() >= min_gap_bins {
-            out.push(Segment {
-                chrom: chrom.to_string(),
-                start: gap[0].start,
-                end: gap[gap.len() - 1].end,
-                log2_ratio: -5.0,
-                num_bins: gap.len(),
-                status: if gap.iter().any(|b| b.status == BinStatus::Masked) {
-                    CallStatus::Masked
-                } else {
-                    CallStatus::Nocov
-                },
-            });
+        let cut_eligible = gap.iter().filter(|b| cuts_segment(b)).count();
+        if cut_eligible >= min_gap_bins {
+            emit_gap_rows(gap, chrom, out);
         }
     }
 }

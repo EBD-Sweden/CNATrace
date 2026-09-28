@@ -380,6 +380,28 @@ pub fn generate(
     if let Some(rt) = sget("runtime_total_s").and_then(|v| v.as_f64()) {
         push_row("Runtime", &format!("{rt:.1} s"));
     }
+    // Which mask, if any. "Masked" is only meaningful next to the panel that defined
+    // it, so a masked report that does not name its mask cannot be interpreted — and
+    // the md5 is there so a reader can identify the panel rather than trust a filename.
+    let mask_file = sstr("mask_file");
+    if !mask_file.is_empty() {
+        let md5 = {
+            let m = sstr("mask_md5");
+            if m.is_empty() {
+                String::new()
+            } else {
+                format!(" <span class=\"badge\">{}</span>", &m[..m.len().min(8)])
+            }
+        };
+        let frac = sget("masked_frac")
+            .and_then(|v| v.as_f64())
+            .map(|f| format!(" — {:.2}% of bins", f * 100.0))
+            .unwrap_or_default();
+        push_row(
+            "Mask",
+            &format!("{}{}{}", html_escape(&mask_file), md5, frac),
+        );
+    }
     push_row("Segments", &format!("{n_seg}"));
     if n_bins > 0 {
         push_row("Bins", &format!("{n_bins}"));

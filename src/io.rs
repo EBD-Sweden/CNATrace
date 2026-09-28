@@ -183,6 +183,30 @@ pub struct RunSummary {
     /// B1: CBS minimum bins per segment (auto-selected per assay if not specified).
     #[serde(default)]
     pub cbs_min_bins: usize,
+    /// Which mask produced this profile, if any.
+    ///
+    /// A masked profile is not interpretable without this. `masked` means "declared
+    /// not evidence", and what was declared depends entirely on the BED — two profiles
+    /// masked with differently-derived panels make different claims while looking
+    /// identical. The md5 is over the file's bytes and reproduces `md5sum`, so a reader
+    /// can check which panel they have rather than trust the filename.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask_md5: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask_n_intervals: Option<usize>,
+    /// Sequence the mask BED covers, which is not the same as what it removed here:
+    /// intervals can fall outside the binned space or overlap the same bin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask_total_bp: Option<u64>,
+    /// Sequence actually masked in this run, at bin resolution, and its share of the
+    /// binned genome. Counted over bins, not segments — a masked run shorter than
+    /// --min-gap-bins is still excluded from the evidence even though it gets no row.
+    #[serde(default)]
+    pub masked_bp: u64,
+    #[serde(default)]
+    pub masked_frac: f64,
 }
 
 // ── writers ───────────────────────────────────────────────────────────────

@@ -47,6 +47,13 @@ struct RunSummaryRow<'a> {
     cn_state_5_plus: usize,
     cbs_t: f64,
     cbs_min_bins: usize,
+    /// Which mask each run used. Without these a batch table cannot tell a profile
+    /// masked with one panel from a profile masked with another, and "masked" means
+    /// whatever the panel said it means.
+    mask_file: Option<&'a str>,
+    mask_md5: Option<&'a str>,
+    masked_bp: u64,
+    masked_frac: f64,
     n_chrom_lengths: usize,
     n_other_contigs: usize,
 }
@@ -85,6 +92,10 @@ impl<'a> From<&'a RunSummary> for RunSummaryRow<'a> {
             cn_state_5_plus: s.cn_state_5_plus,
             cbs_t: s.cbs_t,
             cbs_min_bins: s.cbs_min_bins,
+            mask_file: s.mask_file.as_deref(),
+            mask_md5: s.mask_md5.as_deref(),
+            masked_bp: s.masked_bp,
+            masked_frac: s.masked_frac,
             n_chrom_lengths: s.chrom_lengths.len(),
             n_other_contigs: s.n_other_contigs,
         }
@@ -194,6 +205,12 @@ mod tests {
             cn_state_5_plus: 0,
             cbs_t: 3.0,
             cbs_min_bins: 5,
+            mask_file: None,
+            mask_md5: None,
+            mask_n_intervals: None,
+            mask_total_bp: None,
+            masked_bp: 0,
+            masked_frac: 0.0,
         }
     }
 

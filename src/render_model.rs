@@ -236,6 +236,51 @@ pub fn build(
 
     let drawn: std::collections::HashSet<&str> = order.iter().copied().collect();
     let sex_set: std::collections::HashSet<&str> = sex.iter().map(|s| s.as_str()).collect();
+
+    // Which chromosomes have no callable evidence anywhere?
+    //
+    // A chromosome with no usable bins at all is a statement about dosage — the
+    // sequence is not in this genome — whereas a no-coverage span *inside* a
+    // chromosome that is otherwise called is a statement about mappability. chrY in a
+    // female line is the first; the chrX centromere, absent in every sample we have,
+    // is the second. Bucketing both as "uncalled" merged a finding with a limitation,
+    // and on a female line chrY alone is 1.84% of the reference against a median
+    // uncalled of 3.40% — about half the figure readers use to judge data quality.
+    //
+    // This needs no sample metadata: the profile itself says whether a chromosome was
+    // called anywhere.
+    // A chromosome counts as absent when almost none of it is called. Not "nothing at
+    // all": chrY in a female line still picks up a bin or two of mismapped reads near
+    // the pseudoautosomal boundary, and one 100 kb segment out of 57.2 Mb must not
+    // make the chromosome present. The separation is wide enough that the exact cut
+    // does not matter — measured on a female line, chrY is 0.2% called and every
+    // present chromosome is above 90%.
+    const ABSENT_MAX_CALLED_SHARE: f64 = 0.10;
+    let absent: std::collections::HashSet<&str> = {
+        let mut called_bp: std::collections::HashMap<String, u64> =
+            std::collections::HashMap::new();
+        for seg in segments {
+            if seg.status == crate::io::CallStatus::Called && seg.log2_ratio > FLOOR_LOG2 {
+                *called_bp.entry(norm(&seg.chrom)).or_insert(0) +=
+                    seg.end.saturating_sub(seg.start);
+            }
+        }
+        order
+            .iter()
+            .copied()
+            .filter(|c| {
+                let len = sizes
+                    .iter()
+                    .find(|(n, _)| n == c)
+                    .map(|(_, l)| *l)
+                    .unwrap_or(0);
+                len > 0
+                    && (called_bp.get(*c).copied().unwrap_or(0) as f64 / len as f64)
+                        < ABSENT_MAX_CALLED_SHARE
+            })
+            .collect()
+    };
+
     let mut cn_bp = [0u64; 8];
     let mut primary_sex_bp = 0u64;
     for s in segments {
@@ -252,7 +297,16 @@ pub fn build(
             continue;
         }
         if s.status == crate::io::CallStatus::Nocov {
-            continue; // accounted as uncalled by subtraction, as before
+            // An absent sex chromosome counts as reduced dosage — CN 0 is < 2, so the
+            // existing "chrX, chrY at CN<2" legend already covers it. Everything else
+            // with no coverage stays uncalled, by subtraction, as before.
+            if sex_set.contains(c.as_str()) && absent.contains(c.as_str()) {
+                cn_bp[2] += len;
+                if primary.as_deref() == Some(c.as_str()) {
+                    primary_sex_bp += len;
+                }
+            }
+            continue;
         }
         if s.log2_ratio < FLOOR_LOG2 {
             continue; // no coverage, in a profile with no status column
@@ -399,6 +453,52 @@ mod tests {
         assert_eq!(m.assembly, "hg38");
         assert!(m.assembly_mismatch, "the overrun must be flagged");
         assert!(m.warnings[0].contains("chr9"));
+    }
+
+    /// An absent chromosome and an unreadable region inside one are different claims.
+    ///
+    /// chrY in a female line has no usable bins anywhere: the sequence is not in this
+    /// genome, which is dosage. The chrX centromere has callable chrX on both sides:
+    /// that is mappability. Both arrive as `nocov` rows, and before this they both
+    /// landed in "Uncalled / unmappable" — putting a finding about the cell line into
+    /// the number readers use to judge data quality.
+    #[test]
+    fn an_absent_chromosome_is_dosage_but_a_gap_inside_one_is_not() {
+        let rec = vec![
+            ("chr1".to_string(), 1_000_000u64),
+            ("chrX".to_string(), 1_000_000),
+            ("chrY".to_string(), 1_000_000),
+        ];
+        let nocov = |c: &str, a: u64, b: u64| CnCall {
+            chrom: c.into(),
+            start: a,
+            end: b,
+            log2_ratio: -5.0,
+            cn_state: -1,
+            status: CallStatus::Nocov,
+        };
+        let segs = vec![
+            call("chr1", 0, 1_000_000, 0.0, 2),
+            // chrX is called either side of an unreadable middle
+            call("chrX", 0, 400_000, -1.0, 1),
+            nocov("chrX", 400_000, 600_000),
+            call("chrX", 600_000, 1_000_000, -1.0, 1),
+            // chrY is absent, but picks up one small called segment the way a real
+            // female line does near the pseudoautosomal boundary. 2% of the
+            // chromosome must not make it present.
+            nocov("chrY", 0, 980_000),
+            call("chrY", 980_000, 1_000_000, -1.8, 0),
+        ];
+        let m = build(&segs, &rec, "", "hg38", None).unwrap();
+        assert_eq!(
+            m.cn_bp[2], 1_800_000,
+            "chrY's 0.98 Mb absent + 0.02 Mb called, plus chrX's called 0.8 Mb, \
+             all belong to the sex bucket"
+        );
+        assert_eq!(
+            m.cn_bp[6], 200_000,
+            "only the chrX centromere gap is uncalled; chrY must not be counted here"
+        );
     }
 
     #[test]

@@ -249,18 +249,22 @@ enum Commands {
         /// --cool / --hic inputs.
         #[arg(long, default_value = "0")]
         min_mapq: u8,
-        /// Cut a segment wherever this many consecutive bins are excluded (masked,
-        /// no-coverage or depth-floored). Shorter runs stay inside their segment.
+        /// Cut a segment wherever this many consecutive bins are masked or have no
+        /// coverage. Shorter runs stay inside their segment, as do depth-floored bins
+        /// at any run length.
         ///
-        /// 0 disables cutting and restores the pre-v0.7.3 behaviour, where a segment
+        /// 0 disables cutting and restores the pre-v0.8.0 behaviour, where a segment
         /// spanned any excluded region and counted it at its own copy number. Use it
         /// only to reproduce numbers from an earlier release.
         #[arg(long, default_value = "10")]
         min_gap_bins: usize,
-        /// ENCODE-format blacklist BED file. Bins overlapping blacklisted regions
-        /// are zeroed before GC correction. Not recommended for CN calling —
-        /// benchmarking shows blacklist masking reduces accuracy across all assays.
-        /// Retained for compatibility; prefer omitting it.
+        /// BED of regions that are not evidence: bins overlapping them are excluded
+        /// from the GC fit and from segmentation, and reported as "masked" in their
+        /// own coverage bucket rather than as a copy-number call.
+        ///
+        /// Applied at count time, so it also keeps those bins out of the depth median.
+        /// Pass the same BED to `segment --blacklist` to mask an existing result from
+        /// its retained cn_bins.tsv instead, with no BAM.
         #[arg(long)]
         blacklist: Option<String>,
         /// C3: zero out bins whose depth is below this fraction of the genome-wide
@@ -393,10 +397,11 @@ enum Commands {
         /// that shifts the median log2 by ~0.01.
         #[arg(long)]
         blacklist: Option<String>,
-        /// Cut a segment wherever this many consecutive bins are excluded (masked,
-        /// no-coverage or depth-floored). Shorter runs stay inside their segment.
+        /// Cut a segment wherever this many consecutive bins are masked or have no
+        /// coverage. Shorter runs stay inside their segment, as do depth-floored bins
+        /// at any run length.
         ///
-        /// 0 disables cutting and restores the pre-v0.7.3 behaviour, where a segment
+        /// 0 disables cutting and restores the pre-v0.8.0 behaviour, where a segment
         /// spanned any excluded region and counted it at its own copy number. Use it
         /// only to reproduce numbers from an earlier release.
         #[arg(long, default_value = "10")]
@@ -735,9 +740,24 @@ timepoints for CN inference and interpret results with caution."
 
             // C2: blacklist masking
             let mut counts = counts;
-            if let Some(ref bl_path) = blacklist {
-                count::apply_blacklist(&mut counts, bl_path)?;
-            }
+            let mask_info = match blacklist {
+                Some(ref bl_path) => Some(count::apply_blacklist(&mut counts, bl_path)?),
+                None => None,
+            };
+            // Measured over bins rather than taken from the BED: intervals can fall
+            // outside the binned space or share a bin, so the BED's own span is not
+            // what was removed here.
+            let masked_bp: u64 = counts
+                .iter()
+                .filter(|b| b.status == io::BinStatus::Masked)
+                .map(|b| b.end.saturating_sub(b.start))
+                .sum();
+            let binned_bp: u64 = counts.iter().map(|b| b.end.saturating_sub(b.start)).sum();
+            let masked_frac = if binned_bp > 0 {
+                masked_bp as f64 / binned_bp as f64
+            } else {
+                0.0
+            };
             // C3: low-coverage bin filtering
             count::filter_low_coverage(&mut counts, min_bin_depth_fraction);
             // A3: peak mask for GC regression (counts are NOT zeroed; mask passed to gc_correct)
@@ -880,6 +900,12 @@ timepoints for CN inference and interpret results with caution."
                     cn_state_5_plus: cn_hist[5],
                     cbs_t: t_threshold,
                     cbs_min_bins: min_bins,
+                    mask_file: mask_info.as_ref().map(|m| m.name.clone()),
+                    mask_md5: mask_info.as_ref().map(|m| m.md5.clone()),
+                    mask_n_intervals: mask_info.as_ref().map(|m| m.n_intervals),
+                    mask_total_bp: mask_info.as_ref().map(|m| m.total_bp),
+                    masked_bp,
+                    masked_frac,
                 };
                 io::write_run_manifest_tsv(&manifest_path, &summary)?;
                 io::write_run_summary_json(&summary_path, &summary)?;

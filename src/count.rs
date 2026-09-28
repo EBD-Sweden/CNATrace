@@ -142,7 +142,11 @@ pub fn count_reads(bam_path: &str, bin_size: u64, min_mapq: u8) -> Result<Vec<Bi
 /// Must be called after count_reads(), before GC correction.
 /// Mask at count time. Delegates to the shared loader in `mask.rs` so the two
 /// application points cannot drift apart.
-pub fn apply_blacklist(bins: &mut [BinCount], blacklist_path: &str) -> Result<()> {
+/// Returns the mask, so the caller can record which panel produced the profile.
+pub fn apply_blacklist(
+    bins: &mut [BinCount],
+    blacklist_path: &str,
+) -> Result<crate::mask::BedMask> {
     let m = crate::mask::BedMask::load(blacklist_path)?;
     m.check_fits(bins)?;
     let n = m.apply_to_counts(bins);
@@ -155,7 +159,7 @@ pub fn apply_blacklist(bins: &mut [BinCount], blacklist_path: &str) -> Result<()
         n,
         bins.len()
     );
-    Ok(())
+    Ok(m)
 }
 
 /// A3: build a boolean peak mask from a BED file. Returns a Vec<bool> aligned
@@ -233,14 +237,20 @@ pub fn filter_low_coverage(bins: &mut Vec<BinCount>, min_fraction: f64) {
     let mut n_filtered = 0usize;
     for bin in bins.iter_mut() {
         if bin.count < threshold {
-            bin.count = 0;
             // Record *why*, or this bin is indistinguishable from an assembly gap.
             // It is not the same thing: it had reads, just too few to trust. Only
             // overwrite Ok — a blacklisted bin stays masked, since declaring a region
             // not-evidence is the more specific statement.
-            if bin.status == BinStatus::Ok {
+            //
+            // `count > 0` is the load-bearing part, and must be tested before the
+            // zeroing below: a bin with no reads is also below any threshold, so
+            // without it every assembly gap would be labelled `lowdepth` whenever
+            // this filter runs. `lowdepth` is absorbed and `nocov` cuts, so that
+            // would quietly disable gap cutting on exactly the runs it is meant for.
+            if bin.status == BinStatus::Ok && bin.count > 0 {
                 bin.status = BinStatus::Lowdepth;
             }
+            bin.count = 0;
             n_filtered += 1;
         }
     }
@@ -287,6 +297,40 @@ mod tests {
         assert!(
             kept.contains_key(&format!("c{}", super::MAX_RECORDED_CONTIGS + 9)),
             "the longest contigs must be the ones kept"
+        );
+    }
+}
+
+#[cfg(test)]
+mod lowdepth_vs_nocov_tests {
+    use super::*;
+
+    /// A bin with zero reads must not be labelled `lowdepth`.
+    ///
+    /// `lowdepth` means "had reads, too few to trust" and is absorbed; `nocov` means
+    /// "nothing here" and cuts the segment. An assembly gap has zero reads, so if the
+    /// depth filter claims it, a centromere is labelled a depth artefact and the
+    /// absorption fix never fires on it.
+    #[test]
+    fn a_zero_read_bin_is_not_called_lowdepth() {
+        let mut bins: Vec<BinCount> = (0..10)
+            .map(|i| BinCount {
+                chrom: "chr1".into(),
+                start: i * 50_000,
+                end: (i + 1) * 50_000,
+                count: if i < 5 { 100 } else { 0 },
+                gc: 0.5,
+                status: BinStatus::Ok,
+            })
+            .collect();
+        filter_low_coverage(&mut bins, 0.2);
+        let zero_bin = &bins[7];
+        assert_eq!(
+            zero_bin.status,
+            BinStatus::Ok,
+            "a zero-read bin must stay Ok here so gc_correct can label it Nocov; \
+             got {:?}, which would be absorbed instead of cutting",
+            zero_bin.status
         );
     }
 }

@@ -857,6 +857,20 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
                 gc_note = f' <span class="badge">r²={float(gc_r2):.4f}</span>'
             meta_rows += row('GC correction', method + gc_note)
         if runtime:    meta_rows += row('Runtime', f'{float(runtime):.1f} s')
+        # Which mask, if any. "Masked" only means something next to the panel that
+        # defined it: two profiles masked with differently-derived panels look
+        # identical but make different claims. The md5 identifies the panel, so a
+        # reader can check which one they have instead of trusting a filename.
+        mask_file = summary.get('mask_file') or ''
+        if mask_file:
+            bits = escape(mask_file)
+            mask_md5 = summary.get('mask_md5') or ''
+            if mask_md5:
+                bits += f' <span class="badge">{escape(mask_md5[:8])}</span>'
+            mask_frac = summary.get('masked_frac')
+            if mask_frac:
+                bits += f' — {float(mask_frac) * 100:.2f}% of bins'
+            meta_rows += row('Mask', bits)
         meta_rows += row('Segments', f'{n_seg:,}')
         if n_bins:     meta_rows += row('Bins', f'{n_bins:,}')
         # Which build produced the *run* — not the one drawing this page. The two

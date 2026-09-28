@@ -1,9 +1,93 @@
 # Changelog
 
-## Unreleased (v0.7.2)
+## v0.8.0
 
-Collecting fixes; not released. Builds from this tree report `0.7.2-dev` so they
-cannot claim a released version they do not match.
+**`--blacklist` is redefined.** It used to zero counts and nothing more: a masked
+region was excluded from the evidence but its span was still absorbed by the
+neighbouring segment, which reported it at its own copy number. Masking could
+therefore make a profile worse than not masking, and the old help text said so
+("benchmarking shows blacklist masking reduces accuracy across all assays"). That
+claim rested on a comparison against a baseline where the masked sequence silently
+came back as a CN call; it is withdrawn. Masked regions are now reported as their own
+rows and their own coverage bucket, so a mask says "not evidence" rather than
+redistributing sequence into calls.
+
+Mask intervals are sorted and merged on load, so an unsorted BED is fine. A mask whose
+intervals start past the last bin of a chromosome is refused rather than silently
+doing nothing — that is what an hg38 mask applied to an mm10 run looks like.
+
+**Segments no longer bridge excluded regions.** A run of `--min-gap-bins` or more
+consecutive masked or no-coverage bins (default 10 = 500 kb at 50 kb bins) now cuts the
+segmentation and is reported as its own row with `log2_ratio = -5` and `cn_state = -1`.
+CBS itself is unchanged: breakpoints and segment means are computed over exactly the
+same usable bins as before, then the reporting is split. Per-base CN agreement with
+v0.7.2-dev on the retained calls is 100.000%.
+
+Measured on an ENCODE K562 ChIP profile with no mask, 306.5 Mb was previously absorbed:
+171.5 Mb reported at a neighbouring segment's copy number, and 171.0 Mb dropped as a
+coordinate hole, with which of the two depending on whether CBS happened to place a
+breakpoint there. Homozygous-deletion calls fall from 2.81% to 1.10% of the genome.
+About 43 Mb of short excluded runs remains absorbed at the default threshold; lowering
+it recovers little sequence and fragments the profile heavily (117 cuts at 5 bins vs 65
+at 10).
+
+`--min-gap-bins 0` restores the old behaviour exactly, and is byte-identical to a
+v0.7.2-dev build on the five columns that release wrote. Note that it also disables
+masked-region reporting, since cutting is the only thing that emits a masked row — so
+`--blacklist` has no effect on the profile at `0`.
+
+**Bins now record *why* they were excluded.** `cn_bins.tsv` and `cn_profile.tsv` gain a
+trailing `status` column (`ok | masked | nocov | lowdepth` for bins, `called | masked |
+nocov` for segments). Before this, a blacklisted region, an assembly gap and a
+depth-floored bin were indistinguishable: all three were zeroed and written as `-5`.
+The column is appended, so existing readers that index by position are unaffected, and
+it is optional on read so a pre-v0.8.0 profile still renders.
+
+Depth-floored bins (`--min-bin-depth-fraction`) are excluded from the evidence but do
+**not** cut a segment, keeping v0.7.2-dev behaviour. The floor is relative to each
+sample's own median, so cut points would otherwise move with sequencing depth and stop
+being comparable across an atlas.
+
+**Fixed: a bin with no reads was labelled `lowdepth`.** `filter_low_coverage` zeroed
+the count before testing it, and a zero-read bin is below any threshold, so every
+assembly gap was recorded as a depth artefact whenever the filter ran. Since
+`lowdepth` is absorbed and `nocov` cuts, this silently disabled gap cutting on exactly
+the runs the feature was built for — any run using `--min-bin-depth-fraction`.
+
+**Fixed: an absent chromosome counted as unmappable.** chrY in a female line has no
+coverage anywhere, which is a statement about dosage, not about mappability — but it
+fell into "Uncalled / unmappable" along with genuine gaps like the chrX centromere.
+chrY is 1.84% of hg38 against a median uncalled of 3.40% across 2,241 runs, so roughly
+half that figure was correct biology. A chromosome whose called sequence covers less
+than 10% of its length is now counted as reduced dosage in the sex-chromosome bucket;
+a gap inside a chromosome that is otherwise called is not.
+
+**`run_summary.json` records the mask**: `mask_file`, `mask_md5`, `mask_n_intervals`,
+`mask_total_bp`, `masked_bp` and `masked_frac`, with `mask_file` and the md5 also shown
+in the report header and in `summarize-runs` output. A masked profile is not
+interpretable without them — `masked` means whatever the panel said it means, and two
+profiles masked with differently-derived panels look identical otherwise. The md5 is
+over the file's bytes and reproduces `md5sum`. `masked_bp` is measured over bins, not
+taken from the BED, because intervals can fall outside the binned space or share a bin.
+
+### Known limitations
+
+A homozygous deletion and an unmappable region both produce zero reads, so `nocov`
+means "no reads, reason not recorded" — not "not a deletion". cnunify cannot separate
+them from a single profile, and reference N-content does not help: hg38 models
+centromeres with alpha-satellite sequence, so the chr9 centromere is only 1.1% N while
+a real deletion at chr9p21 is 0.0% N. Separating them requires evidence from outside
+the profile, such as recurrence across many cell lines.
+
+Because of this, a cut at a `nocov` run reports a genuine homozygous deletion as
+uncalled rather than as CN 0. Measured with a mask applied, this affects ~9 Mb on the
+K562 example. Absorbing it instead would report the flanking copy number, which is
+worse; neither yields CN 0.
+
+### Also in this release
+
+Collected while the tree reported `0.7.2-dev`. v0.7.2 was never released, so these
+ship as part of v0.8.0.
 
 **Fixed: the Genome row showed the fasta path.** A report resolved from recorded
 lengths read `Genome: chm13v2.0 /ref/chm13v2.0.fa` — the render model matched a build
