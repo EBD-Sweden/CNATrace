@@ -72,6 +72,30 @@ profiles masked with differently-derived panels look identical otherwise. The md
 over the file's bytes and reproduces `md5sum`. `masked_bp` is measured over bins, not
 taken from the BED, because intervals can fall outside the binned space or share a bin.
 
+### Validation
+
+Swept over every stored profile in the atlas (2,648 runs, ChIP / Hi-C / GEO, 295 cell
+lines). Three passes each, the first two byte-exact against baselines already on disk:
+
+| check | result |
+|---|---|
+| `--min-gap-bins 0` == v0.7.2-dev output | 2648 / 2648 identical |
+| `--min-gap-bins 0 --blacklist` == v0.7.2-dev + mask | 2241 / 2241 identical (407 newer runs have no baseline) |
+| per-base CN agreement on the masked path | 100.0000% on all 2,648 |
+
+The harness was checked against known-negative cases: comparing a profile with another
+sample's baseline is reported as a failure, and perturbing five segments drops agreement
+to 99.7399%. Without that control the all-pass result would not be worth much.
+
+`lowdepth` cannot arise when re-segmenting a stored `cn_bins.tsv` — the label is only
+assigned at the count stage — so that path was validated separately on nine intact mm10
+BAMs (WGS, ATAC, ChIP, CUT&RUN). On all nine: zero-read bins are labelled `nocov` rather
+than `lowdepth`; 5 to 40 runs of >=10 consecutive `lowdepth` bins exist per sample and
+**none cuts a segment**; and `run` from the BAM equals `segment` from the retained
+`cn_bins.tsv` byte for byte. An hg38 mask applied to an mm10 profile is refused with a
+non-zero exit and writes no output, while the mm10 blacklist on the same profile is
+accepted.
+
 ### Known limitations
 
 A homozygous deletion and an unmappable region both produce zero reads, so `nocov`

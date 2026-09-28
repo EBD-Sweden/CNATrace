@@ -35,7 +35,7 @@ into small genuine calls.
 
 **CBS is unchanged.** Breakpoints and segment means are computed over exactly the same
 usable bins as before; only the reporting is split afterwards. Per-base CN agreement
-with v0.7.2-dev on the retained calls is 100.000% across the profiles tested.
+with v0.7.2-dev on the retained calls is 100.0000% on all 2,648 stored profiles.
 
 ### If you need the old numbers
 
@@ -145,6 +145,17 @@ binned space or share a bin, so the BED's own span is not what was removed.
 The four `mask_*` fields are omitted entirely when no mask was used; `masked_bp` and
 `masked_frac` are then `0`.
 
-**Not covered:** `segment --blacklist` writes no `run_summary.json`, so a profile masked
-retroactively carries no record of which mask produced it. Note the mask alongside such
-a result by hand until this is addressed.
+`segment` writes this summary too, so the retroactive path is covered. It names the file
+after its own output, stripping compound extensions, and carries the input's summary
+forward when one sits beside the bins — so a re-segmented result keeps its sample
+identity and `chrom_lengths` instead of losing the assembly. Following the documented
+recipe puts it where `report` looks:
+
+```bash
+cnunify segment --corrected S.cn_bins.tsv --blacklist panel.bed --output S.seg.tsv
+cnunify call    --segments  S.seg.tsv --output S.cn_profile.tsv
+cnunify report  --profile   S.cn_profile.tsv --output S.report.html
+#    -> S.run_summary.json is written by `segment` and picked up by `report`
+```
+
+With no summary beside the input, `segment` says so rather than inventing one.
