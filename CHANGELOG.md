@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.8.0
+## v0.8.0 — 2026-09-30
 
 **`--blacklist` is redefined.** It used to zero counts and nothing more: a masked
 region was excluded from the evidence but its span was still absorbed by the
