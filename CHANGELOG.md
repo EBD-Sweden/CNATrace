@@ -40,7 +40,8 @@ the points where it departs from the hand-off are marked.
   span says "masked". **No-coverage spans are left empty too, but kept out of the
   track** — no reads can be a genuine homozygous deletion (K562 CDKN2A), which is not
   the same claim as a region declared out of bounds; hovering says "no coverage". The
-  legend lists the levels present, each with its log2 range, then "masked".
+  track is labelled "masked" at its left end, like a row header; the legend holds only
+  the bins and the copy-number levels, each with its log2 range.
 
 Before, on K562 the BCR-ABL and chr13q31 amplicons at log2 ≈ 2.3 were grey points among
 grey points; on Oli-neu the chr5 and chr15 amplifications likewise. Both now stand out.

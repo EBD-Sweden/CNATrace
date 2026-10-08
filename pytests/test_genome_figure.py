@@ -111,7 +111,7 @@ class Evidence(unittest.TestCase):
         self.assertEqual(bands, [])
 
     def test_a_masked_span_is_marked_in_the_track_above_the_data(self):
-        track = [t for t in self.fig.data if t.name == 'masked' and t.showlegend]
+        track = [t for t in self.fig.data if t.fillcolor == gr.MASK_TRACK_COLOUR]
         self.assertEqual(len(track), 1)
         xs = [x for x in track[0].x if x is not None]
         ys = [y for y in track[0].y if y is not None]
@@ -128,9 +128,19 @@ class Evidence(unittest.TestCase):
         self.assertNotIn(-5.0, ys, 'a sentinel bin was drawn as evidence')
         self.assertEqual(sorted(ys), sorted([0.60, 0.02, 2.38, 0.0]))  # 0.0 is the axis anchor
 
+    def test_the_track_is_labelled_beside_it_not_in_the_legend(self):
+        # A statement about the panel, not a copy-number level.
+        self.assertFalse([t for t in self.fig.data if t.showlegend and t.name == 'masked'])
+        labels = [a for a in self.fig.layout.annotations if a.text == 'masked']
+        self.assertEqual(len(labels), 1)
+        track = [t for t in self.fig.data if t.fillcolor == gr.MASK_TRACK_COLOUR][0]
+        ys = [y for y in track.y if y is not None]
+        self.assertTrue(min(ys) <= labels[0].y <= max(ys), 'label is not beside the track')
+
     def test_hovering_an_empty_masked_span_says_masked(self):
         areas = [t for t in self.fig.data
-                 if t.name == 'masked' and not t.showlegend and t.hoveron == 'fills']
+                 if t.name == 'masked' and t.hoveron == 'fills'
+                 and t.fillcolor != gr.MASK_TRACK_COLOUR]
         self.assertEqual(len(areas), 1)
 
     def test_bins_are_one_neutral_trace_whatever_their_segment(self):

@@ -821,6 +821,7 @@ def genome_figure(segments, bins, chrom_order, chrom_sizes):
     masked = [r for r in excluded if r.get('status') == 'masked']
     nocov = [r for r in excluded if r.get('status') != 'masked']
     y_top = y_max
+    annotations = []
     if masked:
         span = y_max - y_min
         track0 = y_max + 0.02 * span
@@ -829,7 +830,14 @@ def genome_figure(segments, bins, chrom_order, chrom_sizes):
         traces.append(go.Scatter(
             x=tx, y=ty, mode='lines', fill='toself', fillcolor=MASK_TRACK_COLOUR,
             line=dict(width=0), hoveron='fills', hoverinfo='name',
-            name='masked', legendgroup='masked', showlegend=True,
+            name='masked', legendgroup='masked', showlegend=False,
+        ))
+        # Labelled beside the track, like a row header, not in the legend among the
+        # copy-number colours: it is a statement about the panel, not a level.
+        annotations.append(dict(
+            text='masked', xref='paper', x=0, xanchor='right', xshift=-6,
+            yref='y', y=(track0 + y_top) / 2, yanchor='middle',
+            showarrow=False, font=dict(size=10, color='#6b7280'),
         ))
         hx, hy = rects(masked, y_min, y_max)
         traces.append(go.Scatter(
@@ -878,6 +886,7 @@ def genome_figure(segments, bins, chrom_order, chrom_sizes):
             tickfont=dict(size=11),
         ),
         shapes=shapes,
+        annotations=annotations,
         hovermode='closest',
         legend=dict(
             orientation='h',
