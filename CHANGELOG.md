@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased (v0.8.1)
+## v0.8.1 — 2026-10-08
 
-Collecting changes; not released. Builds from this tree report `0.8.1-dev`.
+Report figure only. No change to copy-number calling: `cn_bins.tsv` and
+`cn_profile.tsv` are identical to v0.8.0 for the same input and options (checked
+against the released v0.8.0 binary on a masked K562 profile, 1,894 rows), and
+`run_summary.json` differs only in the fields that record the version and the run.
 
 **The genome-wide figure draws the call, not just the shape.** From the CNATrace
 website hand-off of 2026-10-08, revised on review; the website mirrors this figure, so
