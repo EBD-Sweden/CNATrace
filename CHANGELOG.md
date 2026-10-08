@@ -34,8 +34,13 @@ the points where it departs from the hand-off are marked.
   segment already in its level colour they only repeat it. The thresholds appear in the
   legend instead, each level with its log2 range, and a test pins those ranges to
   `src/call.rs`. *Departs from the hand-off.*
-- **Masked and uncovered spans are drawn as a grey band** with no points and no segment.
-  The legend lists the levels present, each with its log2 range, then the band.
+- **Masked spans are left empty and marked once, in a thin grey track above the data**,
+  as on the website heatmaps: the mask is one panel for every run, so a single line of
+  grey blocks says "no evidence here" and the data area stays clean. Hovering the empty
+  span says "masked". **No-coverage spans are left empty too, but kept out of the
+  track** — no reads can be a genuine homozygous deletion (K562 CDKN2A), which is not
+  the same claim as a region declared out of bounds; hovering says "no coverage". The
+  legend lists the levels present, each with its log2 range, then "masked".
 
 Before, on K562 the BCR-ABL and chr13q31 amplicons at log2 ≈ 2.3 were grey points among
 grey points; on Oli-neu the chr5 and chr15 amplifications likewise. Both now stand out.

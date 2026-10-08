@@ -104,11 +104,22 @@ class Evidence(unittest.TestCase):
         drawn = [y for t in self.fig.data if t.mode == 'lines' for y in t.y if y is not None]
         self.assertNotIn(-5.0, drawn)
 
-    def test_a_masked_row_becomes_a_full_height_band(self):
+    def test_a_masked_span_is_left_empty_not_banded(self):
+        # As on the website heatmaps: empty, marked once in the track above the data.
         bands = [s for s in self.fig.layout.shapes
                  if s.type == 'rect' and s.yref == 'paper']
-        self.assertEqual(len(bands), 1)
-        self.assertEqual((bands[0].x0, bands[0].x1), (4_000_000, 6_000_000))
+        self.assertEqual(bands, [])
+
+    def test_a_masked_span_is_marked_in_the_track_above_the_data(self):
+        track = [t for t in self.fig.data if t.name == 'masked' and t.showlegend]
+        self.assertEqual(len(track), 1)
+        xs = [x for x in track[0].x if x is not None]
+        ys = [y for y in track[0].y if y is not None]
+        self.assertEqual((min(xs), max(xs)), (4_000_000, 6_000_000))
+        lo, hi = self.fig.layout.yaxis.range
+        top_of_data = max(t for t in [2.40, 2.38])   # highest drawn segment / bin
+        self.assertGreater(min(ys), top_of_data, 'the track must sit above the data')
+        self.assertAlmostEqual(max(ys), hi)
 
     def test_no_bin_is_drawn_inside_a_masked_span_or_at_the_sentinel(self):
         ys = [y for t in self.fig.data if t.mode == 'markers' and t.y is not None
@@ -116,6 +127,11 @@ class Evidence(unittest.TestCase):
         self.assertNotIn(3.90, ys, 'a bin inside the masked span was drawn')
         self.assertNotIn(-5.0, ys, 'a sentinel bin was drawn as evidence')
         self.assertEqual(sorted(ys), sorted([0.60, 0.02, 2.38, 0.0]))  # 0.0 is the axis anchor
+
+    def test_hovering_an_empty_masked_span_says_masked(self):
+        areas = [t for t in self.fig.data
+                 if t.name == 'masked' and not t.showlegend and t.hoveron == 'fills']
+        self.assertEqual(len(areas), 1)
 
     def test_bins_are_one_neutral_trace_whatever_their_segment(self):
         # Colouring bins by their segment's level was tried and dropped: on an
@@ -131,6 +147,25 @@ class Evidence(unittest.TestCase):
     def test_a_masked_value_does_not_set_the_y_range(self):
         # 3.90 sits inside the masked span; letting it set the top would squash the rest.
         self.assertLess(self.fig.layout.yaxis.range[1], 3.90)
+
+
+class NoCoverageIsNotTheMask(unittest.TestCase):
+    """No reads is not the same claim as masked: a homozygous deletion has no reads too
+    (K562 CDKN2A). It is left empty like any uncalled stretch and kept out of the track."""
+
+    def setUp(self):
+        segs = [seg('chr1', 0, 4_000_000, 0.0, 2),
+                seg('chr1', 4_000_000, 6_000_000, -5.0, -1, 'nocov'),
+                seg('chr1', 6_000_000, 10_000_000, 0.0, 2)]
+        self.fig = gr.genome_figure(segs, [], ORDER, SIZES)
+
+    def test_no_track_when_nothing_is_masked(self):
+        self.assertFalse([t for t in self.fig.data if t.name == 'masked'])
+
+    def test_hovering_it_says_no_coverage(self):
+        areas = [t for t in self.fig.data if t.name == 'no coverage']
+        self.assertEqual(len(areas), 1)
+        self.assertEqual(areas[0].hoveron, 'fills')
 
 
 class NoClipping(unittest.TestCase):

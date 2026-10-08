@@ -612,7 +612,12 @@ SHORT_SEG_BP = 1_000_000
 GENOME_THRESHOLDS = (-1.10, -0.40, 0.30, 0.85, 1.30, 2.00)
 AMP_HIGH_LOG2 = 2.00
 # Masked / uncovered spans are not evidence: a band, no points, no segment.
-MASK_BAND = 'rgba(229,231,235,0.5)'   # #e5e7eb at 50 %
+# Masked spans are left empty and marked once, in a thin grey track above the data --
+# as on the CNATrace website heatmaps, where the mask is one panel for every run and a
+# single line of grey blocks says "no evidence here". No-coverage spans are also left
+# empty, white like any uncalled stretch, but are not in the track: they can be a
+# genuine homozygous deletion (K562 CDKN2A), not a region declared out of bounds.
+MASK_TRACK_COLOUR = '#9ca3af'
 # Right-hand axis: copies on a diploid baseline, at log2(c / 2).
 COPY_TICKS = ((1, -1.0), (2, 0.0), (3, math.log2(1.5)), (4, 1.0), (8, 2.0))
 
@@ -800,26 +805,44 @@ def genome_figure(segments, bins, chrom_order, chrom_sizes):
         tickvals.append((x0 + x1) // 2)
         ticktext_list.append(c.replace('chr', ''))
 
-    # Masked / uncovered spans: a band through the full height, no points, no segment.
-    n_bands = 0
-    for s in excluded:
-        c = norm(s['chrom'])
-        if c not in offsets:
-            continue
-        shapes.append(dict(
-            type='rect', xref='x', yref='paper',
-            x0=offsets[c] + s['start'], x1=offsets[c] + s['end'], y0=0, y1=1,
-            fillcolor=MASK_BAND, line=dict(width=0), layer='below',
-        ))
-        n_bands += 1
-    if n_bands:
-        # Shapes have no legend entry of their own.
+    # Masked and no-coverage spans are left empty. Each gets an invisible area so that
+    # hovering the empty stretch names it; masked spans are also marked in the track.
+    def rects(rows, y0, y1):
+        xs, ys = [], []
+        for r in rows:
+            c = norm(r['chrom'])
+            if c not in offsets:
+                continue
+            a, b = offsets[c] + r['start'], offsets[c] + r['end']
+            xs += [a, b, b, a, a, None]
+            ys += [y0, y0, y1, y1, y0, None]
+        return xs, ys
+
+    masked = [r for r in excluded if r.get('status') == 'masked']
+    nocov = [r for r in excluded if r.get('status') != 'masked']
+    y_top = y_max
+    if masked:
+        span = y_max - y_min
+        track0 = y_max + 0.02 * span
+        y_top = track0 + 0.045 * span
+        tx, ty = rects(masked, track0, y_top)
         traces.append(go.Scatter(
-            x=[None], y=[None], mode='markers',
-            marker=dict(symbol='square', size=12, color=MASK_BAND,
-                        line=dict(color='#d1d5db', width=1)),
-            name='masked / uncovered (not evidence)', legendgroup='masked',
-            showlegend=True, hoverinfo='skip',
+            x=tx, y=ty, mode='lines', fill='toself', fillcolor=MASK_TRACK_COLOUR,
+            line=dict(width=0), hoveron='fills', hoverinfo='name',
+            name='masked', legendgroup='masked', showlegend=True,
+        ))
+        hx, hy = rects(masked, y_min, y_max)
+        traces.append(go.Scatter(
+            x=hx, y=hy, mode='lines', fill='toself', fillcolor='rgba(0,0,0,0)',
+            line=dict(width=0), hoveron='fills', hoverinfo='name',
+            name='masked', legendgroup='masked', showlegend=False,
+        ))
+    if nocov:
+        hx, hy = rects(nocov, y_min, y_max)
+        traces.append(go.Scatter(
+            x=hx, y=hy, mode='lines', fill='toself', fillcolor='rgba(0,0,0,0)',
+            line=dict(width=0), hoveron='fills', hoverinfo='name',
+            name='no coverage', legendgroup='nocov', showlegend=False,
         ))
 
     shapes.append(dict(
@@ -843,12 +866,12 @@ def genome_figure(segments, bins, chrom_order, chrom_sizes):
         ),
         yaxis=dict(
             title='log₂ ratio', zeroline=False,
-            gridcolor='#f0f0f0', range=[y_min, y_max],
+            gridcolor='#f0f0f0', range=[y_min, y_top],
             tickfont=dict(size=11),
         ),
         yaxis2=dict(
             title='copies (diploid baseline)', overlaying='y', side='right',
-            matches='y', range=[y_min, y_max], showgrid=False, zeroline=False,
+            matches='y', range=[y_min, y_top], showgrid=False, zeroline=False,
             tickmode='array',
             tickvals=[v for _, v in COPY_TICKS],
             ticktext=[str(c) for c, _ in COPY_TICKS],
