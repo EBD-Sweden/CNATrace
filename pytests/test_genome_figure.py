@@ -36,9 +36,9 @@ def traces_named(fig, prefix):
     return [t for t in fig.data if (t.name or '').startswith(prefix)]
 
 
-class TheGuidesAreTheCallThresholds(unittest.TestCase):
-    """The guide lines claim to show where each level starts. They must not drift from
-    the thresholds `call` actually uses, or a reader checking a call by eye is misled."""
+class TheLegendRangesAreTheCallThresholds(unittest.TestCase):
+    """Each legend entry states the log2 range of its level. Those ranges must not
+    drift from the thresholds `call` actually uses, or the legend misdescribes the call."""
 
     def test_thresholds_match_call_rs(self):
         src = (ROOT / 'src' / 'call.rs').read_text()
@@ -49,11 +49,18 @@ class TheGuidesAreTheCallThresholds(unittest.TestCase):
                          'guide lines and call.rs thresholds have drifted apart')
         self.assertEqual(gr.GENOME_THRESHOLDS[-1], gr.AMP_HIGH_LOG2)
 
-    def test_guides_are_drawn_at_every_threshold(self):
+    def test_legend_ranges_state_exactly_the_thresholds(self):
+        nums = set()
+        for _, _, rng, _ in gr.GENOME_LEVELS:
+            nums.update(float(x.replace('−', '-'))
+                        for x in re.findall(r'[−-]?\d+\.\d+', rng))
+        self.assertEqual(sorted(nums), sorted(gr.GENOME_THRESHOLDS))
+
+    def test_no_threshold_guide_lines_are_drawn(self):
+        # Removed on review: with every segment in its level colour they only repeat it.
         fig = gr.genome_figure([seg('chr1', 0, 10_000_000, 0.0, 2)], [], ORDER, SIZES)
-        dashed = sorted(s.y0 for s in fig.layout.shapes
-                        if s.type == 'line' and s.line.dash == 'dash')
-        self.assertEqual(dashed, sorted(gr.GENOME_THRESHOLDS))
+        dashed = [s for s in fig.layout.shapes if s.type == 'line' and s.line.dash == 'dash']
+        self.assertEqual(dashed, [])
 
 
 class Levels(unittest.TestCase):
@@ -148,6 +155,14 @@ class OnlyDrawnDataSetsTheRange(unittest.TestCase):
         bins = [bin_('chr1', 0, 0.1), bin_('chrM', 0, 5.0)]
         fig = gr.genome_figure(segs, bins, ORDER, SIZES)
         self.assertLess(fig.layout.yaxis.range[1], 3.0)
+
+
+class LegendOnlyForWhatIsDrawn(unittest.TestCase):
+    def test_an_undrawn_chromosome_adds_no_legend_entry(self):
+        segs = [seg('chr1', 0, 10_000_000, 0.0, 2), seg('chrM', 0, 16_569, 5.0, 5)]
+        fig = gr.genome_figure(segs, [], ORDER, SIZES)
+        names = [t.name for t in fig.data if t.showlegend]
+        self.assertFalse(any('8 copies' in n for n in names), names)
 
 
 class CopiesAxis(unittest.TestCase):

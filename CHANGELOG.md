@@ -5,7 +5,8 @@
 Collecting changes; not released. Builds from this tree report `0.8.1-dev`.
 
 **The genome-wide figure draws the call, not just the shape.** From the CNATrace
-website hand-off of 2026-10-08; the website mirrors this figure and ports it unchanged.
+website hand-off of 2026-10-08, revised on review; the website mirrors this figure, so
+the points where it departs from the hand-off are marked.
 
 - **Segments are bars in one colour per level** (ColorBrewer RdBu): CN 0, CN 1, CN 2,
   CN 3, CN 4, CN 5–7, and ≥ 8 copies. CN 3 and CN 4 are now distinguishable, and an
@@ -17,10 +18,22 @@ website hand-off of 2026-10-08; the website mirrors this figure and ports it unc
   the spread it was made from. Bins keep their own legend entry, so they can be hidden.
 - **A right-hand axis in copies** on a diploid baseline: 1, 2, 3, 4, 8 at log2(c/2).
   It zooms with the log2 axis.
-- **Dashed guides at the call thresholds** (−1.10, −0.40, 0.30, 0.85, 1.30, 2.00), so a
-  call can be checked by eye. A test pins them to `src/call.rs`, so they cannot drift.
-- **The y-range is never clipped.** It follows the data, and only widens to keep the
-  1- and 8-copy ticks on screen.
+- **The calls set the y-range, not a stray bin.** Every called segment, amplicons
+  included, is drawn at its real height. A bin above the top segment is drawn as a small
+  triangle on the upper edge, its hover still giving the true value, instead of
+  stretching the axis. On every profile checked a single bin set the top: on bicro-CD16
+  one bin at +5.0 on chr2 put it at 5.5 where the segments need 3.3, halving the ±1
+  band. The bottom still follows the data — the same rule there turned ordinary depth
+  dropouts into a row of triangles and gained almost nothing. *Departs from the
+  hand-off, which asked for the range to reach the highest bin.*
+- **Segments under 1 Mb are drawn thin and translucent**, so the confident calls carry
+  the eye on a fragmented profile. Display only: nothing is merged or hidden, and the
+  hover is unchanged. It helps less than hoped on a badly over-segmented profile (4DN
+  HCT116, 1,678 segments); that needs the segmentation fix, not the figure.
+- **No guide lines at the call thresholds.** Tried and dropped on review: with every
+  segment already in its level colour they only repeat it. The thresholds appear in the
+  legend instead, each level with its log2 range, and a test pins those ranges to
+  `src/call.rs`. *Departs from the hand-off.*
 - **Masked and uncovered spans are drawn as a grey band** with no points and no segment.
   The legend lists the levels present, each with its log2 range, then the band.
 
@@ -34,6 +47,11 @@ below the visible range, so it showed only on zoom or hover. Present in v0.8.0.
 **Fixed: bins inside a retroactively masked span were drawn as evidence.**
 `segment --blacklist` leaves the retained `cn_bins.tsv` untouched, so its bins keep real
 values inside the masked region. They are no longer drawn, and no longer set the y-range.
+
+**Fixed: chrM stretched the y-axis.** It is recorded but never plotted, and at hundreds of
+copies it sits on the +5 clamp; counting it pushed the top of the axis to +5.5 on K562 and
+bicro-CD16. Only drawn chromosomes now set the range or contribute legend entries.
+Present in v0.8.0.
 
 ## v0.8.0 — 2026-09-30
 
