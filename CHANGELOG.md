@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased (v0.8.1)
+
+Collecting changes; not released. Builds from this tree report `0.8.1-dev`.
+
+**The genome-wide figure draws the call, not just the shape.** From the CNATrace
+website hand-off of 2026-10-08; the website mirrors this figure and ports it unchanged.
+
+- **Segments are bars in one colour per level** (ColorBrewer RdBu): CN 0, CN 1, CN 2,
+  CN 3, CN 4, CN 5–7, and ≥ 8 copies. CN 3 and CN 4 are now distinguishable, and an
+  eight-copy amplicon differs from a five-copy one. `call` stops at state 5, so ≥ 8 is
+  decided from the segment's log2 (≥ 2.00). Bars are twice the previous width.
+- **Bins take the colour of the segment they belong to**, smaller and fainter, so the
+  bar reads as the call and the points as the evidence behind it.
+- **A right-hand axis in copies** on a diploid baseline: 1, 2, 3, 4, 8 at log2(c/2).
+  It zooms with the log2 axis.
+- **Dashed guides at the call thresholds** (−1.10, −0.40, 0.30, 0.85, 1.30, 2.00), so a
+  call can be checked by eye. A test pins them to `src/call.rs`, so they cannot drift.
+- **The y-range is never clipped.** It follows the data, and only widens to keep the
+  1- and 8-copy ticks on screen.
+- **Masked and uncovered spans are drawn as a grey band** with no points and no segment.
+  The legend lists the levels present, each with its log2 range, then the band.
+
+Before, on K562 the BCR-ABL and chr13q31 amplicons at log2 ≈ 2.3 were grey points among
+grey points; on Oli-neu the chr5 and chr15 amplifications likewise. Both now stand out.
+
+**Fixed: masked rows were drawn as CN 0 segments at the floor.** A masked or no-coverage
+row carries `log2 = −5`, `cn_state = −1`, and the figure bucketed it as CN 0. It sat just
+below the visible range, so it showed only on zoom or hover. Present in v0.8.0.
+
+**Fixed: bins inside a retroactively masked span were drawn as evidence.**
+`segment --blacklist` leaves the retained `cn_bins.tsv` untouched, so its bins keep real
+values inside the masked region. They are no longer drawn, and no longer set the y-range.
+
 ## v0.8.0 — 2026-09-30
 
 **`--blacklist` is redefined.** It used to zero counts and nothing more: a masked

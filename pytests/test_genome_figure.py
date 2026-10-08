@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""The genome-wide CN figure in the HTML report.
+
+The CNATrace website mirrors this figure and ports changes unchanged, so the rules it
+draws by are pinned here rather than left to whoever edits it next: the level a segment
+is drawn at, which rows count as evidence, and that the guide lines sit exactly where
+`call` puts its thresholds.
+
+Run:  python3 -m unittest discover -s pytests
+"""
+import math
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'viewer'))
+import generate_report as gr  # noqa: E402
+
+SIZES = {'chr1': 10_000_000, 'chr2': 10_000_000}
+ORDER = ['chr1', 'chr2']
+
+
+def seg(chrom, start, end, log2, cn, status='called'):
+    return {'chrom': chrom, 'start': start, 'end': end,
+            'log2_ratio': log2, 'cn_state': cn, 'status': status}
+
+
+def bin_(chrom, start, log2, status='ok'):
+    return {'chrom': chrom, 'start': start, 'end': start + 50_000,
+            'log2_ratio': log2, 'status': status}
+
+
+def traces_named(fig, prefix):
+    return [t for t in fig.data if (t.name or '').startswith(prefix)]
+
+
+class TheGuidesAreTheCallThresholds(unittest.TestCase):
+    """The guide lines claim to show where each level starts. They must not drift from
+    the thresholds `call` actually uses, or a reader checking a call by eye is misled."""
+
+    def test_thresholds_match_call_rs(self):
+        src = (ROOT / 'src' / 'call.rs').read_text()
+        body = src[src.index('fn log2_to_cn'):]
+        body = body[:body.index('\n}\n')]
+        rust = [float(x) for x in re.findall(r'log2\s*<=?\s*(-?\d+\.\d+)', body)]
+        self.assertEqual(rust, list(gr.GENOME_THRESHOLDS[:len(rust)]),
+                         'guide lines and call.rs thresholds have drifted apart')
+        self.assertEqual(gr.GENOME_THRESHOLDS[-1], gr.AMP_HIGH_LOG2)
+
+    def test_guides_are_drawn_at_every_threshold(self):
+        fig = gr.genome_figure([seg('chr1', 0, 10_000_000, 0.0, 2)], [], ORDER, SIZES)
+        dashed = sorted(s.y0 for s in fig.layout.shapes
+                        if s.type == 'line' and s.line.dash == 'dash')
+        self.assertEqual(dashed, sorted(gr.GENOME_THRESHOLDS))
+
+
+class Levels(unittest.TestCase):
+    def test_eight_copies_is_decided_from_log2(self):
+        # `call` stops at state 5, so >= 8 copies cannot come from the state alone.
+        self.assertEqual(gr.genome_level(5, 2.30), 8)
+        self.assertEqual(gr.genome_level(5, 2.00), 8)
+        self.assertEqual(gr.genome_level(5, 1.99), 5)
+
+    def test_ordinary_states_map_to_themselves(self):
+        for cn in range(5):
+            self.assertEqual(gr.genome_level(cn, 0.0), cn)
+
+    def test_each_level_has_its_own_colour(self):
+        cols = [c for _, _, _, c, _ in gr.GENOME_LEVELS]
+        self.assertEqual(len(cols), len(set(cols)), 'two levels share a colour')
+
+
+class Evidence(unittest.TestCase):
+    """Masked and uncovered spans are not evidence: a band, no points, no segment."""
+
+    def setUp(self):
+        self.segments = [
+            seg('chr1', 0, 4_000_000, 0.58, 3),
+            seg('chr1', 4_000_000, 6_000_000, -5.0, -1, 'masked'),
+            seg('chr1', 6_000_000, 10_000_000, 0.0, 2),
+            seg('chr2', 0, 10_000_000, 2.40, 5),
+        ]
+        self.bins = [
+            bin_('chr1', 1_000_000, 0.60),
+            # retained by a pre-mask run: real value, but inside the masked span
+            bin_('chr1', 5_000_000, 3.90),
+            bin_('chr1', 7_000_000, 0.02),
+            bin_('chr1', 8_000_000, -5.0, 'nocov'),
+            bin_('chr2', 1_000_000, 2.38),
+        ]
+        self.fig = gr.genome_figure(self.segments, self.bins, ORDER, SIZES)
+
+    def test_a_masked_row_is_not_drawn_as_a_segment(self):
+        # It carries the -5 sentinel by design; before this it was drawn as a CN 0 line.
+        drawn = [y for t in self.fig.data if t.mode == 'lines' for y in t.y if y is not None]
+        self.assertNotIn(-5.0, drawn)
+
+    def test_a_masked_row_becomes_a_full_height_band(self):
+        bands = [s for s in self.fig.layout.shapes
+                 if s.type == 'rect' and s.yref == 'paper']
+        self.assertEqual(len(bands), 1)
+        self.assertEqual((bands[0].x0, bands[0].x1), (4_000_000, 6_000_000))
+
+    def test_no_bin_is_drawn_inside_a_masked_span_or_at_the_sentinel(self):
+        ys = [y for t in self.fig.data if t.mode == 'markers' and t.y is not None
+              for y in t.y if y is not None]
+        self.assertNotIn(3.90, ys, 'a bin inside the masked span was drawn')
+        self.assertNotIn(-5.0, ys, 'a sentinel bin was drawn as evidence')
+        self.assertEqual(sorted(ys), sorted([0.60, 0.02, 2.38, 0.0]))  # 0.0 is the axis anchor
+
+    def test_a_bin_takes_the_level_of_its_segment(self):
+        cn3 = [t for t in self.fig.data if t.mode == 'markers' and t.legendgroup == 'cn3']
+        amp = [t for t in self.fig.data if t.mode == 'markers' and t.legendgroup == 'cn8']
+        self.assertEqual(list(cn3[0].y), [0.60])
+        self.assertEqual(list(amp[0].y), [2.38])
+
+    def test_a_masked_value_does_not_set_the_y_range(self):
+        # 3.90 sits inside the masked span; letting it set the top would squash the rest.
+        self.assertLess(self.fig.layout.yaxis.range[1], 3.90)
+
+
+class NoClipping(unittest.TestCase):
+    def test_a_high_amplicon_stays_on_screen(self):
+        segs = [seg('chr1', 0, 10_000_000, 0.0, 2), seg('chr2', 0, 2_000_000, 4.7, 5)]
+        bins = [bin_('chr2', 500_000, 4.95)]
+        fig = gr.genome_figure(segs, bins, ORDER, SIZES)
+        self.assertGreater(fig.layout.yaxis.range[1], 4.95)
+
+    def test_the_one_and_eight_copy_ticks_are_always_on_screen(self):
+        fig = gr.genome_figure([seg('chr1', 0, 10_000_000, 0.0, 2)], [], ORDER, SIZES)
+        lo, hi = fig.layout.yaxis.range
+        self.assertLess(lo, -1.10)
+        self.assertGreater(hi, 2.00)
+
+
+class CopiesAxis(unittest.TestCase):
+    def test_ticks_are_copies_on_a_diploid_baseline(self):
+        fig = gr.genome_figure([seg('chr1', 0, 10_000_000, 0.0, 2)], [], ORDER, SIZES)
+        ax = fig.layout.yaxis2
+        self.assertEqual(list(ax.ticktext), ['1', '2', '3', '4', '8'])
+        for label, val in zip(ax.ticktext, ax.tickvals):
+            self.assertAlmostEqual(val, math.log2(int(label) / 2))
+        self.assertEqual(ax.matches, 'y', 'the copies axis must zoom with the log2 axis')
+
+
+class Legend(unittest.TestCase):
+    def test_one_entry_per_present_level_in_order_with_its_range(self):
+        segs = [seg('chr2', 0, 5_000_000, 2.4, 5), seg('chr1', 0, 10_000_000, -0.8, 1),
+                seg('chr2', 5_000_000, 10_000_000, 0.0, 2)]
+        fig = gr.genome_figure(segs, [], ORDER, SIZES)
+        names = [t.name for t in fig.data if t.showlegend]
+        self.assertEqual(names, ['CN 1  (−1.10 to −0.40)', 'CN 2  (−0.40 to 0.30)',
+                                 '≥ 8 copies  (≥ 2.00)'])
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
