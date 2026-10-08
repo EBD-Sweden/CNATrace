@@ -682,9 +682,14 @@ def genome_figure(segments, bins, chrom_order, chrom_sizes):
         i = bisect.bisect_right(starts, mid) - 1
         return i >= 0 and excl_index[c][i][0] <= mid < excl_index[c][i][1]
 
+    # Only what is drawn sets the range. chrM is recorded but never plotted, and at
+    # hundreds of copies it sits on the +5 clamp: counting it stretched the axis to
+    # +5.5 on a profile whose highest drawn point was +2.5, halving the +/-1 band.
     all_log2 = [b['log2_ratio'] for b in (bins or [])
-                if is_evidence(b) and not in_excluded(norm(b['chrom']), (b['start'] + b['end']) // 2)]
-    all_log2 += [s['log2_ratio'] for s in called if s['log2_ratio'] > -5.0]
+                if norm(b['chrom']) in offsets and is_evidence(b)
+                and not in_excluded(norm(b['chrom']), (b['start'] + b['end']) // 2)]
+    all_log2 += [s['log2_ratio'] for s in called
+                 if norm(s['chrom']) in offsets and s['log2_ratio'] > -5.0]
     data_max = max(all_log2) if all_log2 else 2.0
     data_min = min(all_log2) if all_log2 else -2.0
     y_max = max(2.3, data_max + 0.5)

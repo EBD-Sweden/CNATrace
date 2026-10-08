@@ -140,6 +140,16 @@ class NoClipping(unittest.TestCase):
         self.assertGreater(hi, 2.00)
 
 
+class OnlyDrawnDataSetsTheRange(unittest.TestCase):
+    def test_an_undrawn_chromosome_does_not_stretch_the_axis(self):
+        # chrM is recorded but not plotted; at hundreds of copies it sits on the +5
+        # clamp, and counting it squashed the +/-1 band to half its height.
+        segs = [seg('chr1', 0, 10_000_000, 0.0, 2), seg('chrM', 0, 16_569, 5.0, 5)]
+        bins = [bin_('chr1', 0, 0.1), bin_('chrM', 0, 5.0)]
+        fig = gr.genome_figure(segs, bins, ORDER, SIZES)
+        self.assertLess(fig.layout.yaxis.range[1], 3.0)
+
+
 class CopiesAxis(unittest.TestCase):
     def test_ticks_are_copies_on_a_diploid_baseline(self):
         fig = gr.genome_figure([seg('chr1', 0, 10_000_000, 0.0, 2)], [], ORDER, SIZES)
