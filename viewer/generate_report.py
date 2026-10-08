@@ -583,16 +583,21 @@ def main():
 # The log2 ranges are cnunify's call thresholds (src/call.rs, log2_to_cn). `call` stops
 # at state 5 ("5+"), so the >= 8 copies level is decided from the segment's log2.
 GENOME_LEVELS = [
-    # key, legend label,  log2 range,          segment colour, bin colour
-    (0, 'CN 0',        '< −1.10',         '#2166ac', '#2166ac'),
-    (1, 'CN 1',        '−1.10 to −0.40',  '#92c5de', '#92c5de'),
+    # key, legend label,  log2 range,          segment colour
+    (0, 'CN 0',        '< −1.10',         '#2166ac'),
+    (1, 'CN 1',        '−1.10 to −0.40',  '#92c5de'),
     # #f7f7f7 is the heatmap's diploid colour and vanishes as a line on white.
-    (2, 'CN 2',        '−0.40 to 0.30',   '#9ca3af', '#9ca3af'),
-    (3, 'CN 3',        '0.30 to 0.85',    '#fddbc7', '#fddbc7'),
-    (4, 'CN 4',        '0.85 to 1.30',    '#f4a582', '#f4a582'),
-    (5, 'CN 5–7',      '1.30 to 2.00',    '#d6604d', '#d6604d'),
-    (8, '≥ 8 copies',  '≥ 2.00',          '#b2182b', '#b2182b'),
+    (2, 'CN 2',        '−0.40 to 0.30',   '#9ca3af'),
+    (3, 'CN 3',        '0.30 to 0.85',    '#fddbc7'),
+    (4, 'CN 4',        '0.85 to 1.30',    '#f4a582'),
+    (5, 'CN 5–7',      '1.30 to 2.00',    '#d6604d'),
+    (8, '≥ 8 copies',  '≥ 2.00',          '#b2182b'),
 ]
+# Bins stay one neutral grey. Colouring them by their segment's level was tried and
+# dropped: on an over-segmented profile every noise segment paints its own bins, so
+# the evidence layer turns into confetti and the profile reads as noisier than it is.
+# The bins are there to show the spread the call was made from, not to repeat it.
+BIN_COLOUR = 'rgba(156,163,175,0.45)'
 GENOME_THRESHOLDS = (-1.10, -0.40, 0.30, 0.85, 1.30, 2.00)
 AMP_HIGH_LOG2 = 2.00
 # Masked / uncovered spans are not evidence: a band, no points, no segment.
@@ -628,9 +633,9 @@ def genome_figure(segments, bins, chrom_order, chrom_sizes):
     """The genome-wide CN figure, as a Plotly figure.
 
     Segments are the call, drawn as bars in their level colour; bins are the evidence
-    behind it, drawn smaller and fainter in the colour of the segment they belong to,
-    so a reader can see why a segment was called what it was. The y-range follows the
-    data and is never clipped: a high-level amplicon has to stay at its real height.
+    behind it, small and in one neutral grey, so the spread of the data is visible
+    without competing with the call. The y-range follows the data and is never
+    clipped: a high-level amplicon has to stay at its real height.
     """
     import bisect
     from collections import defaultdict
@@ -660,16 +665,6 @@ def genome_figure(segments, bins, chrom_order, chrom_sizes):
     # and the 1- and 8-copy ticks on screen.
     all_log2 = None   # filled after the excluded-span index exists
 
-    # Which level does each bin belong to? The one of the called segment containing
-    # its midpoint.
-    seg_index = defaultdict(list)
-    for s in called:
-        seg_index[norm(s['chrom'])].append(
-            (s['start'], s['end'], genome_level(s['cn_state'], s['log2_ratio'])))
-    for c in seg_index:
-        seg_index[c].sort()
-    seg_starts = {c: [t[0] for t in v] for c, v in seg_index.items()}
-
     # Spans that were not evidence. A bin inside one is not drawn even if it carries a
     # value: masking a stored result with `segment --blacklist` leaves the retained
     # cn_bins.tsv untouched, so its bins still hold real log2 ratios there.
@@ -687,17 +682,6 @@ def genome_figure(segments, bins, chrom_order, chrom_sizes):
         i = bisect.bisect_right(starts, mid) - 1
         return i >= 0 and excl_index[c][i][0] <= mid < excl_index[c][i][1]
 
-    def bin_level(c, mid):
-        starts = seg_starts.get(c)
-        if not starts:
-            return None
-        i = bisect.bisect_right(starts, mid) - 1
-        if i >= 0:
-            s0, s1, lvl = seg_index[c][i]
-            if s0 <= mid < s1:
-                return lvl
-        return None
-
     all_log2 = [b['log2_ratio'] for b in (bins or [])
                 if is_evidence(b) and not in_excluded(norm(b['chrom']), (b['start'] + b['end']) // 2)]
     all_log2 += [s['log2_ratio'] for s in called if s['log2_ratio'] > -5.0]
@@ -709,7 +693,7 @@ def genome_figure(segments, bins, chrom_order, chrom_sizes):
     traces = []
 
     # Bins first, so the segment bars are drawn over their evidence.
-    bins_by_level = defaultdict(lambda: ([], [], []))
+    bx, by, bt = [], [], []
     for b in (bins or []):
         c = norm(b['chrom'])
         if c not in offsets or not is_evidence(b):
@@ -717,30 +701,22 @@ def genome_figure(segments, bins, chrom_order, chrom_sizes):
         mid_bp = (b['start'] + b['end']) // 2
         if in_excluded(c, mid_bp):
             continue
-        lvl = bin_level(c, mid_bp)
-        if lvl is None:
-            lvl = 2      # outside any called segment: neutral, as before
-        bx, by, bt = bins_by_level[lvl]
         bx.append(offsets[c] + mid_bp)
         by.append(b['log2_ratio'])
         bt.append(f"{c}:{b['start']:,}–{b['end']:,}<br>log2={b['log2_ratio']:.3f}")
-
-    for key, label, _rng, _seg_col, bin_col in GENOME_LEVELS:
-        if key not in bins_by_level:
-            continue
-        bx, by, bt = bins_by_level[key]
+    if bx:
         traces.append(go.Scattergl(
             x=bx, y=by, mode='markers',
-            marker=dict(size=3, color=bin_col, opacity=0.5, line=dict(width=0)),
+            marker=dict(size=2, color=BIN_COLOUR, line=dict(width=0)),
             hovertemplate='%{text}<extra>Bin</extra>', text=bt,
-            name=label, legendgroup=f'cn{key}', showlegend=False,
+            name='Bins', legendgroup='bins', showlegend=True,
         ))
 
     segs_by_level = defaultdict(list)
     for s in called:
         segs_by_level[genome_level(s['cn_state'], s['log2_ratio'])].append(s)
 
-    for key, label, rng, seg_col, _bin_col in GENOME_LEVELS:
+    for key, label, rng, seg_col in GENOME_LEVELS:
         group = segs_by_level.get(key)
         if not group:
             continue

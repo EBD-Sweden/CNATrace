@@ -68,7 +68,7 @@ class Levels(unittest.TestCase):
             self.assertEqual(gr.genome_level(cn, 0.0), cn)
 
     def test_each_level_has_its_own_colour(self):
-        cols = [c for _, _, _, c, _ in gr.GENOME_LEVELS]
+        cols = [c for _, _, _, c in gr.GENOME_LEVELS]
         self.assertEqual(len(cols), len(set(cols)), 'two levels share a colour')
 
 
@@ -110,11 +110,16 @@ class Evidence(unittest.TestCase):
         self.assertNotIn(-5.0, ys, 'a sentinel bin was drawn as evidence')
         self.assertEqual(sorted(ys), sorted([0.60, 0.02, 2.38, 0.0]))  # 0.0 is the axis anchor
 
-    def test_a_bin_takes_the_level_of_its_segment(self):
-        cn3 = [t for t in self.fig.data if t.mode == 'markers' and t.legendgroup == 'cn3']
-        amp = [t for t in self.fig.data if t.mode == 'markers' and t.legendgroup == 'cn8']
-        self.assertEqual(list(cn3[0].y), [0.60])
-        self.assertEqual(list(amp[0].y), [2.38])
+    def test_bins_are_one_neutral_trace_whatever_their_segment(self):
+        # Colouring bins by their segment's level was tried and dropped: on an
+        # over-segmented profile every noise segment paints its bins, and the
+        # evidence layer reads as signal. Bins sit under a CN 3 and a >= 8 segment
+        # here and must still be one grey trace.
+        bin_traces = [t for t in self.fig.data
+                      if t.mode == 'markers' and t.name == 'Bins']
+        self.assertEqual(len(bin_traces), 1)
+        self.assertEqual(bin_traces[0].marker.color, gr.BIN_COLOUR)
+        self.assertEqual(sorted(bin_traces[0].y), [0.02, 0.60, 2.38])
 
     def test_a_masked_value_does_not_set_the_y_range(self):
         # 3.90 sits inside the masked span; letting it set the top would squash the rest.

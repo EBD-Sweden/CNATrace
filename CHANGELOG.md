@@ -11,8 +11,10 @@ website hand-off of 2026-10-08; the website mirrors this figure and ports it unc
   CN 3, CN 4, CN 5–7, and ≥ 8 copies. CN 3 and CN 4 are now distinguishable, and an
   eight-copy amplicon differs from a five-copy one. `call` stops at state 5, so ≥ 8 is
   decided from the segment's log2 (≥ 2.00). Bars are twice the previous width.
-- **Bins take the colour of the segment they belong to**, smaller and fainter, so the
-  bar reads as the call and the points as the evidence behind it.
+- **Bins stay one neutral grey.** Colouring them by their segment's level was tried and
+  dropped: on an over-segmented profile every noise segment paints its own bins, and
+  the evidence layer reads as signal. The bars carry the call; the grey points show
+  the spread it was made from. Bins keep their own legend entry, so they can be hidden.
 - **A right-hand axis in copies** on a diploid baseline: 1, 2, 3, 4, 8 at log2(c/2).
   It zooms with the log2 axis.
 - **Dashed guides at the call thresholds** (−1.10, −0.40, 0.30, 0.85, 1.30, 2.00), so a
