@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased (v0.8.2)
+
+Collecting changes; not released. Builds from this tree report `0.8.2-dev`.
+
+**The genome figure returns to the website's design.** From the CNATrace website
+hand-off of 2026-10-09, after reviewing v0.8.1 reports side by side: the website's
+figure (the v0.7.x report figure) is the design of record, and the report keeps only
+the new colours and the mask handling.
+
+- Grey bins as points, segments as lines at the v0.7.x width (4), one panel, y-range
+  from the data with no clipping, one legend under the chart.
+- Segment lines keep the v0.8.1 level colours. The legend lists "Bins" and all seven
+  levels with their log2 ranges, in a fixed order, so it reads the same on every report.
+- The mask handling is unchanged from v0.8.1: masked spans empty and marked in the
+  "masked" track, no-coverage spans empty and out of the track, the hover texts, masked
+  bins neither drawn nor setting the range.
+- Removed from v0.8.1: the copies axis, the y-range-from-calls rule with edge
+  triangles, thick bars, and faded short segments.
+
+**Fixed: two legends.** A hard-coded v0.7.x legend row ("CN=2 Normal · CN=3–4 Gain ·
+CN=1 Deletion · CN=0 Hom. deletion · CN≥5 Amplification", in the old colours) was still
+printed under the chart, beneath the new level legend. Present in v0.8.1.
+
+**Report size: not a regression.** The report has embedded Plotly by default since
+v0.7.0 (`--plotlyjs embed`, about 10 MB on a 50 kb human run), so a single file opens
+offline. Batches that store reports beside a shared `plotly.min.js` should pass
+`--plotlyjs directory` (about 5 MB), which is how the website's v0.7.2-dev reports were
+made. Unchanged.
+
 ## v0.8.1 — 2026-10-08
 
 Report figure only. No change to copy-number calling: `cn_bins.tsv` and

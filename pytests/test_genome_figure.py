@@ -126,7 +126,7 @@ class Evidence(unittest.TestCase):
               for y in t.y if y is not None]
         self.assertNotIn(3.90, ys, 'a bin inside the masked span was drawn')
         self.assertNotIn(-5.0, ys, 'a sentinel bin was drawn as evidence')
-        self.assertEqual(sorted(ys), sorted([0.60, 0.02, 2.38, 0.0]))  # 0.0 is the axis anchor
+        self.assertEqual(sorted(ys), sorted([0.60, 0.02, 2.38]))
 
     def test_the_track_is_labelled_beside_it_not_in_the_legend(self):
         # A statement about the panel, not a copy-number level.
@@ -178,18 +178,53 @@ class NoCoverageIsNotTheMask(unittest.TestCase):
         self.assertEqual(areas[0].hoveron, 'fills')
 
 
-class NoClipping(unittest.TestCase):
-    def test_a_high_amplicon_stays_on_screen(self):
-        segs = [seg('chr1', 0, 10_000_000, 0.0, 2), seg('chr2', 0, 2_000_000, 4.7, 5)]
-        bins = [bin_('chr2', 500_000, 4.95)]
-        fig = gr.genome_figure(segs, bins, ORDER, SIZES)
-        self.assertGreater(fig.layout.yaxis.range[1], 4.95)
+class WebsiteDesign(unittest.TestCase):
+    """The design of record is the website's figure (hand-off of 2026-10-09): the v0.7.x
+    layout with level-coloured segment lines and the v0.8.1 mask handling."""
 
-    def test_the_one_and_eight_copy_ticks_are_always_on_screen(self):
-        fig = gr.genome_figure([seg('chr1', 0, 10_000_000, 0.0, 2)], [], ORDER, SIZES)
-        lo, hi = fig.layout.yaxis.range
-        self.assertLess(lo, -1.10)
-        self.assertGreater(hi, 2.00)
+    def setUp(self):
+        self.segs = [seg('chr1', 0, 10_000_000, 0.0, 2), seg('chr2', 0, 2_000_000, 4.7, 5)]
+        self.bins = [bin_('chr1', 0, 0.1), bin_('chr2', 500_000, 4.95)]
+        self.fig = gr.genome_figure(self.segs, self.bins, ORDER, SIZES)
+
+    def test_no_copies_axis(self):
+        self.assertNotIn('yaxis2', self.fig.layout.to_plotly_json())
+
+    def test_segments_are_v07_width_lines(self):
+        widths = {t.line.width for t in self.fig.data if t.mode == 'lines' and t.y
+                  and any(y is not None for y in t.y)}
+        self.assertEqual(widths, {gr.SEG_LINE_WIDTH})
+        self.assertEqual(gr.SEG_LINE_WIDTH, 4)
+
+    def test_y_range_reaches_the_highest_bin_with_no_edge_markers(self):
+        # v0.7.x rule: [max(-5, min - 0.3), max(2, max + 0.5)] over what is drawn.
+        lo, hi = self.fig.layout.yaxis.range
+        self.assertAlmostEqual(hi, 4.95 + 0.5)
+        symbols = [t.marker.symbol for t in self.fig.data if t.mode == 'markers']
+        self.assertFalse([sym for sym in symbols if sym and 'triangle' in str(sym)])
+
+    def test_one_legend_under_the_chart(self):
+        self.assertLess(self.fig.layout.legend.y, 0)
+
+    def test_legend_is_bins_then_the_seven_levels_in_order(self):
+        names = [t.name for t in self.fig.data if t.showlegend]
+        self.assertEqual(names, ['Bins'] + [f'{lab}  ({rng})' for _, lab, rng, _ in gr.GENOME_LEVELS])
+
+    def test_an_undrawn_chromosome_draws_no_segment(self):
+        # chrM is recorded but never plotted; its +5 segment must not appear.
+        segs = [seg('chr1', 0, 10_000_000, 0.0, 2), seg('chrM', 0, 16_569, 5.0, 5)]
+        fig = gr.genome_figure(segs, [], ORDER, SIZES)
+        ys = [y for t in fig.data if t.mode == 'lines' for y in (t.y or ()) if y is not None]
+        self.assertNotIn(5.0, ys)
+        self.assertLess(fig.layout.yaxis.range[1], 5.0)
+
+
+class OneLegendOnThePage(unittest.TestCase):
+    def test_the_v07_five_class_legend_row_is_gone(self):
+        # It sat under the chart as a second legend, in the old colours.
+        src = (ROOT / 'viewer' / 'generate_report.py').read_text()
+        self.assertNotIn('CN=2 Normal', src)
+        self.assertNotIn('CN≥5 Amplification</div>', src)
 
 
 class OnlyDrawnDataSetsTheRange(unittest.TestCase):
@@ -200,34 +235,6 @@ class OnlyDrawnDataSetsTheRange(unittest.TestCase):
         bins = [bin_('chr1', 0, 0.1), bin_('chrM', 0, 5.0)]
         fig = gr.genome_figure(segs, bins, ORDER, SIZES)
         self.assertLess(fig.layout.yaxis.range[1], 3.0)
-
-
-class LegendOnlyForWhatIsDrawn(unittest.TestCase):
-    def test_an_undrawn_chromosome_adds_no_legend_entry(self):
-        segs = [seg('chr1', 0, 10_000_000, 0.0, 2), seg('chrM', 0, 16_569, 5.0, 5)]
-        fig = gr.genome_figure(segs, [], ORDER, SIZES)
-        names = [t.name for t in fig.data if t.showlegend]
-        self.assertFalse(any('8 copies' in n for n in names), names)
-
-
-class CopiesAxis(unittest.TestCase):
-    def test_ticks_are_copies_on_a_diploid_baseline(self):
-        fig = gr.genome_figure([seg('chr1', 0, 10_000_000, 0.0, 2)], [], ORDER, SIZES)
-        ax = fig.layout.yaxis2
-        self.assertEqual(list(ax.ticktext), ['1', '2', '3', '4', '8'])
-        for label, val in zip(ax.ticktext, ax.tickvals):
-            self.assertAlmostEqual(val, math.log2(int(label) / 2))
-        self.assertEqual(ax.matches, 'y', 'the copies axis must zoom with the log2 axis')
-
-
-class Legend(unittest.TestCase):
-    def test_one_entry_per_present_level_in_order_with_its_range(self):
-        segs = [seg('chr2', 0, 5_000_000, 2.4, 5), seg('chr1', 0, 10_000_000, -0.8, 1),
-                seg('chr2', 5_000_000, 10_000_000, 0.0, 2)]
-        fig = gr.genome_figure(segs, [], ORDER, SIZES)
-        names = [t.name for t in fig.data if t.showlegend]
-        self.assertEqual(names, ['CN 1  (−1.10 to −0.40)', 'CN 2  (−0.40 to 0.30)',
-                                 '≥ 8 copies  (≥ 2.00)'])
 
 
 if __name__ == '__main__':

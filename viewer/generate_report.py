@@ -12,7 +12,7 @@ If cn_bins.tsv exists alongside the profile, bin-level scatter is included.
 If run_summary.json exists alongside the profile, metadata is shown.
 """
 
-import sys, os, re, csv, json, math
+import sys, os, re, csv, json
 from html import escape
 from pathlib import Path
 import plotly.graph_objects as go
@@ -598,28 +598,19 @@ GENOME_LEVELS = [
 # the evidence layer turns into confetti and the profile reads as noisier than it is.
 # The bins are there to show the spread the call was made from, not to repeat it.
 BIN_COLOUR = 'rgba(156,163,175,0.45)'
-# A bin beyond the range the segments set is drawn as a marker on the edge, not
-# allowed to stretch the axis: on every profile checked, a single stray bin set the
-# top (bicro-CD16: one bin at +5.0 on chr2 put the top at 5.5 where the segments need
-# 3.3, halving the +/-1 band). Its hover still gives the true value.
-OFFSCALE_COLOUR = 'rgba(107,114,128,0.85)'
-# Segments shorter than this are drawn thin and translucent, so the confident calls
-# carry the eye. Display only: nothing is merged or removed, and the hover still
-# reports the segment. On bicro-CD16 403 of 992 segments are under 1 Mb.
-SHORT_SEG_BP = 1_000_000
 # The call thresholds the legend ranges are written from. No guide lines are drawn
 # at them: with every segment already in its level colour they only repeat it.
 GENOME_THRESHOLDS = (-1.10, -0.40, 0.30, 0.85, 1.30, 2.00)
 AMP_HIGH_LOG2 = 2.00
-# Masked / uncovered spans are not evidence: a band, no points, no segment.
 # Masked spans are left empty and marked once, in a thin grey track above the data --
 # as on the CNATrace website heatmaps, where the mask is one panel for every run and a
 # single line of grey blocks says "no evidence here". No-coverage spans are also left
 # empty, white like any uncalled stretch, but are not in the track: they can be a
 # genuine homozygous deletion (K562 CDKN2A), not a region declared out of bounds.
 MASK_TRACK_COLOUR = '#9ca3af'
-# Right-hand axis: copies on a diploid baseline, at log2(c / 2).
-COPY_TICKS = ((1, -1.0), (2, 0.0), (3, math.log2(1.5)), (4, 1.0), (8, 2.0))
+# Segment lines keep the v0.7.x width. Thicker bars were tried in v0.8.1 and dropped:
+# the website figure, which this one mirrors, is the design of record.
+SEG_LINE_WIDTH = 4
 
 
 def genome_level(cn_state, log2):
@@ -648,10 +639,14 @@ def build_genome_plot(segments, bins, chrom_order, chrom_sizes, plotlyjs=True):
 def genome_figure(segments, bins, chrom_order, chrom_sizes):
     """The genome-wide CN figure, as a Plotly figure.
 
-    Segments are the call, drawn as bars in their level colour; bins are the evidence
-    behind it, small and in one neutral grey, so the spread of the data is visible
-    without competing with the call. The y-range follows the data and is never
-    clipped: a high-level amplicon has to stay at its real height.
+    The design of record is the CNATrace website's figure (genome-chart.tsx), which
+    is the v0.7.x report figure: grey bins as points, segments as lines, one panel
+    for the genome, y-range from the data, one legend under the chart. On top of it:
+    segment lines coloured by copy-number level, and the v0.8.1 mask handling.
+
+    The copies axis, threshold guides, y-range-from-calls with edge markers and faded
+    short segments of v0.8.1 were reviewed and are not wanted (website hand-off of
+    2026-10-09).
     """
     import bisect
     from collections import defaultdict
@@ -677,7 +672,6 @@ def genome_figure(segments, bins, chrom_order, chrom_sizes):
         st = b.get('status', '')
         return b['log2_ratio'] > -5.0 and st in ('', 'ok')
 
-
     # Spans that were not evidence. A bin inside one is not drawn even if it carries a
     # value: masking a stored result with `segment --blacklist` leaves the retained
     # cn_bins.tsv untouched, so its bins still hold real log2 ratios there.
@@ -695,102 +689,71 @@ def genome_figure(segments, bins, chrom_order, chrom_sizes):
         i = bisect.bisect_right(starts, mid) - 1
         return i >= 0 and excl_index[c][i][0] <= mid < excl_index[c][i][1]
 
-    # The calls set the range: every called segment, amplicons included, is drawn at
-    # its real height. Only drawn chromosomes count -- chrM is recorded but never
-    # plotted, and at hundreds of copies it sits on the +5 clamp. Bins beyond the range
-    # become edge markers rather than stretching it. The range only widens to keep the
-    # call thresholds and the 1- and 8-copy ticks on screen.
-    seg_log2 = [s['log2_ratio'] for s in called
-                if norm(s['chrom']) in offsets and s['log2_ratio'] > -5.0]
-    seg_max = max(seg_log2) if seg_log2 else 0.0
-    y_max = max(2.3, seg_max + 0.5)
-    # The bottom follows the data. Applying the edge-marker rule there too was tried:
-    # it turned ordinary depth dropouts into a row of triangles along the floor, and
-    # gained almost no height, since dropouts sit only a little below CN 0 calls.
-    low = [b['log2_ratio'] for b in (bins or [])
-           if norm(b['chrom']) in offsets and is_evidence(b)
-           and not in_excluded(norm(b['chrom']), (b['start'] + b['end']) // 2)]
-    low_min = min(low + seg_log2) if (low or seg_log2) else -2.0
-    y_min = max(-5.0, min(-1.3, low_min - 0.3))
-    edge = 0.03 * (y_max - y_min)
-
-    traces = []
-
-    # Bins first, so the segment bars are drawn over their evidence.
-    bx, by, bt = [], [], []
-    ox, oy, osym, ot = [], [], [], []
+    # Bins that are drawn: evidence, on a drawn chromosome, outside excluded spans.
+    drawn_bins = []
     for b in (bins or []):
         c = norm(b['chrom'])
         if c not in offsets or not is_evidence(b):
             continue
         mid_bp = (b['start'] + b['end']) // 2
-        if in_excluded(c, mid_bp):
-            continue
-        v = b['log2_ratio']
-        txt = f"{c}:{b['start']:,}–{b['end']:,}<br>log2={v:.3f}"
-        if v > y_max - edge:
-            ox.append(offsets[c] + mid_bp); oy.append(y_max - edge)
-            osym.append('triangle-up'); ot.append(txt + '<br>(off scale)')
-        else:
-            bx.append(offsets[c] + mid_bp); by.append(v); bt.append(txt)
-    if bx:
+        if not in_excluded(c, mid_bp):
+            drawn_bins.append((c, mid_bp, b))
+    drawn_segs = [s for s in called if norm(s['chrom']) in offsets]
+
+    # y-range from the data, never clipped (the v0.7.x rule). Only what is drawn
+    # counts: chrM is recorded but never plotted, and at hundreds of copies it sits on
+    # the +5 clamp; masked bins are not drawn either.
+    all_log2 = [b['log2_ratio'] for _, _, b in drawn_bins]
+    all_log2 += [s['log2_ratio'] for s in drawn_segs if s['log2_ratio'] > -5.0]
+    y_max = max(2.0, (max(all_log2) + 0.5) if all_log2 else 2.5)
+    y_min = max(-5.0, (min(all_log2) - 0.3) if all_log2 else -2.0)
+
+    traces = []
+
+    # Bins first, so the segment lines are drawn over their evidence.
+    if drawn_bins:
+        bx, by, bt = [], [], []
+        for c, mid_bp, b in drawn_bins:
+            bx.append(offsets[c] + mid_bp)
+            by.append(b['log2_ratio'])
+            bt.append(f"{c}:{b['start']:,}–{b['end']:,}<br>log2={b['log2_ratio']:.3f}")
         traces.append(go.Scattergl(
             x=bx, y=by, mode='markers',
             marker=dict(size=2, color=BIN_COLOUR, line=dict(width=0)),
             hovertemplate='%{text}<extra>Bin</extra>', text=bt,
             name='Bins', legendgroup='bins', showlegend=True,
         ))
-    if ox:
-        traces.append(go.Scatter(
-            x=ox, y=oy, mode='markers',
-            marker=dict(size=6, symbol=osym, color=OFFSCALE_COLOUR, line=dict(width=0)),
-            hovertemplate='%{text}<extra>Bin</extra>', text=ot,
-            name='Bins off scale', legendgroup='bins', showlegend=False,
-        ))
 
-    # Only drawn chromosomes: chrM is recorded but never plotted, and its +5 segment
-    # would otherwise put a ">= 8 copies" entry in the legend with nothing behind it.
     segs_by_level = defaultdict(list)
-    for s in called:
-        if norm(s['chrom']) in offsets:
-            segs_by_level[genome_level(s['cn_state'], s['log2_ratio'])].append(s)
+    for s in drawn_segs:
+        segs_by_level[genome_level(s['cn_state'], s['log2_ratio'])].append(s)
 
+    # The legend always lists all seven levels in the same order, so it reads the same
+    # on every report, the dataset page and the heatmaps. Each entry is its own trace.
     for key, label, rng, seg_col in GENOME_LEVELS:
-        rng_txt = f'  ({rng})'
+        name = f'{label}  ({rng})'
+        traces.append(go.Scattergl(
+            x=[None], y=[None], mode='lines', line=dict(color=seg_col, width=SEG_LINE_WIDTH),
+            name=name, legendgroup=f'cn{key}', showlegend=True, hoverinfo='skip',
+        ))
         group = segs_by_level.get(key)
         if not group:
             continue
-        # The legend entry is its own trace, so it is drawn full weight even for a
-        # level whose segments are all short.
+        sx, sy, stext = [], [], []
+        for s in group:
+            c = norm(s['chrom'])
+            x0 = offsets[c] + s['start']
+            x1 = offsets[c] + s['end']
+            lbl = f"{c}:{s['start']:,}–{s['end']:,}<br>CN={s['cn_state']}<br>log2={s['log2_ratio']:.3f}"
+            sx += [x0, x1, None]
+            sy += [s['log2_ratio'], s['log2_ratio'], None]
+            stext += [lbl, lbl, None]
         traces.append(go.Scattergl(
-            x=[None], y=[None], mode='lines', line=dict(color=seg_col, width=8),
-            name=label + rng_txt, legendgroup=f'cn{key}', showlegend=True,
-            hoverinfo='skip',
+            x=sx, y=sy, mode='lines',
+            line=dict(color=seg_col, width=SEG_LINE_WIDTH),
+            hovertemplate='%{text}<extra>' + label + '</extra>', text=stext,
+            name=name, legendgroup=f'cn{key}', connectgaps=False, showlegend=False,
         ))
-        for is_short in (False, True):
-            sx, sy, stext = [], [], []
-            for s in group:
-                c = norm(s['chrom'])
-                if c not in offsets:
-                    continue
-                if (s['end'] - s['start'] < SHORT_SEG_BP) != is_short:
-                    continue
-                x0 = offsets[c] + s['start']
-                x1 = offsets[c] + s['end']
-                lbl = f"{c}:{s['start']:,}–{s['end']:,}<br>CN={s['cn_state']}<br>log2={s['log2_ratio']:.3f}"
-                sx += [x0, x1, None]
-                sy += [s['log2_ratio'], s['log2_ratio'], None]
-                stext += [lbl, lbl, None]
-            if not sx:
-                continue
-            traces.append(go.Scattergl(
-                x=sx, y=sy, mode='lines',
-                line=dict(color=seg_col, width=3 if is_short else 8),
-                opacity=0.5 if is_short else 1.0,
-                hovertemplate='%{text}<extra>' + label + '</extra>', text=stext,
-                name=label + rng_txt, legendgroup=f'cn{key}',
-                connectgaps=False, showlegend=False,
-            ))
 
     shapes = []
     tickvals, ticktext_list = [], []
@@ -858,15 +821,9 @@ def genome_figure(segments, bins, chrom_order, chrom_sizes):
         line=dict(color='#9ca3af', width=1, dash='dot'), layer='below',
     ))
 
-    # An overlaying axis is only drawn when a trace is attached to it.
-    traces.append(go.Scatter(
-        x=[0], y=[0], yaxis='y2', mode='markers',
-        marker=dict(opacity=0), hoverinfo='skip', showlegend=False,
-    ))
-
     fig = go.Figure(data=traces)
     fig.update_layout(
-        height=380,
+        height=430,
         xaxis=dict(
             tickmode='array', tickvals=tickvals, ticktext=ticktext_list,
             showgrid=False, zeroline=False, title=None,
@@ -877,24 +834,17 @@ def genome_figure(segments, bins, chrom_order, chrom_sizes):
             gridcolor='#f0f0f0', range=[y_min, y_top],
             tickfont=dict(size=11),
         ),
-        yaxis2=dict(
-            title='copies (diploid baseline)', overlaying='y', side='right',
-            matches='y', range=[y_min, y_top], showgrid=False, zeroline=False,
-            tickmode='array',
-            tickvals=[v for _, v in COPY_TICKS],
-            ticktext=[str(c) for c, _ in COPY_TICKS],
-            tickfont=dict(size=11),
-        ),
         shapes=shapes,
         annotations=annotations,
         hovermode='closest',
+        # One legend, under the chart.
         legend=dict(
             orientation='h',
-            yanchor='bottom', y=1.01,
-            xanchor='right', x=1,
+            yanchor='top', y=-0.12,
+            xanchor='left', x=0,
             font=dict(size=11),
         ),
-        margin=dict(l=60, r=70, t=20, b=60),
+        margin=dict(l=60, r=20, t=20, b=40),
         plot_bgcolor='white',
         paper_bgcolor='white',
     )
@@ -1173,13 +1123,6 @@ a{{color:#0d6efd}}
   <div class="card">
     <div class="card-title">Genome-wide CN profile</div>
     {genome_plot_html}
-    <div class="cn-legend" style="margin-top:10px;padding-top:8px;border-top:1px solid #f0f0f0">
-      <div class="cn-li"><div class="cn-swatch" style="background:#9ca3af;border-radius:2px;height:4px;width:18px"></div>CN=2 Normal</div>
-      <div class="cn-li"><div class="cn-swatch" style="background:#f87171;border-radius:2px;height:4px;width:18px"></div>CN=3–4 Gain</div>
-      <div class="cn-li"><div class="cn-swatch" style="background:#93c5fd;border-radius:2px;height:4px;width:18px"></div>CN=1 Deletion</div>
-      <div class="cn-li"><div class="cn-swatch" style="background:#1d4ed8;border-radius:2px;height:4px;width:18px"></div>CN=0 Hom. deletion</div>
-      <div class="cn-li"><div class="cn-swatch" style="background:#b91c1c;border-radius:2px;height:4px;width:18px"></div>CN≥5 Amplification</div>
-    </div>
   </div>
 
   {dist_html}
