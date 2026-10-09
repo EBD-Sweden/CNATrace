@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased (v0.8.2)
+## v0.8.2 — 2026-10-09
 
-Collecting changes; not released. Builds from this tree report `0.8.2-dev`.
+Report only. No change to copy-number calling: `cn_bins.tsv` and `cn_profile.tsv` are
+identical to v0.8.1 for the same input and options (checked against the released v0.8.1
+binary on a masked K562 profile, 1,894 rows).
 
 **The genome figure returns to the website's design.** From the CNATrace website
 hand-off of 2026-10-09, after reviewing v0.8.1 reports side by side: the website's
