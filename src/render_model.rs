@@ -13,6 +13,9 @@
 
 use crate::io::CallStatus;
 use anyhow::{bail, Result};
+
+/// log2 at or above which a 5+ call is drawn and counted as eight copies or more.
+const AMP_HIGH_LOG2: f64 = 2.0;
 use serde::Serialize;
 
 use crate::genome::{self, plot_chromosomes, primary_sex_chromosome, sex_chromosomes};
@@ -56,11 +59,16 @@ pub struct RenderModel {
     /// "we declined to look here" and "there was nothing to see" are different
     /// statements, and the recurrent pericentromeric CN 0/1 calls this release
     /// removes came from conflating them.
-    pub cn_bp: [u64; 8],
+    ///
+    /// Buckets: 0 CN 0, 1 CN 1, 2 sex chromosome below CN 2, 3 CN 2, 4 CN 3,
+    /// 5 CN 5–7, 6 uncalled, 7 masked, 8 CN 4, 9 >= 8 copies. 8 and 9 were added in
+    /// v0.8.2 so the bar has one bucket per colour of the genome figure; the existing
+    /// numbers keep their meaning, except that 4 and 5 now hold CN 3 and CN 5–7 alone.
+    pub cn_bp: [u64; 10],
     /// The same as percentages of the drawn reference, which is what the report shows.
     /// Buckets sum to 100%: masked bp stays in the denominator so a profile's
     /// percentages do not move when the mask version changes.
-    pub cn_pct: [f64; 8],
+    pub cn_pct: [f64; 10],
     /// Of the primary sex chromosome alone — the note's denominator, which must not
     /// include chrY or it would exceed 100%.
     pub primary_sex_bp: u64,
@@ -281,7 +289,7 @@ pub fn build(
             .collect()
     };
 
-    let mut cn_bp = [0u64; 8];
+    let mut cn_bp = [0u64; 10];
     let mut primary_sex_bp = 0u64;
     for s in segments {
         let c = norm(&s.chrom);
@@ -323,8 +331,13 @@ pub fn build(
             cn_bp[1] += len;
         } else if cn == 2 {
             cn_bp[3] += len;
-        } else if cn <= 4 {
+        } else if cn == 3 {
             cn_bp[4] += len;
+        } else if cn == 4 {
+            cn_bp[8] += len;
+        } else if s.log2_ratio >= AMP_HIGH_LOG2 {
+            // `call` stops at state 5; eight copies or more is decided from log2.
+            cn_bp[9] += len;
         } else {
             cn_bp[5] += len;
         }
@@ -335,8 +348,8 @@ pub fn build(
     let accounted: u64 = cn_bp.iter().sum();
     cn_bp[6] = reference_bp.saturating_sub(accounted);
     let base = reference_bp.max(1) as f64;
-    let mut cn_pct = [0.0f64; 8];
-    for i in 0..8 {
+    let mut cn_pct = [0.0f64; 10];
+    for i in 0..10 {
         cn_pct[i] = cn_bp[i] as f64 / base * 100.0;
     }
 
@@ -499,6 +512,25 @@ mod tests {
             m.cn_bp[6], 200_000,
             "only the chrX centromere gap is uncalled; chrY must not be counted here"
         );
+    }
+
+    /// One bucket per colour of the genome figure: CN 3 and CN 4 are separate, and so
+    /// are CN 5–7 and eight copies or more, which `call` cannot tell apart (it stops at
+    /// state 5) and the figure decides from log2.
+    #[test]
+    fn gains_and_amplifications_split_like_the_figure() {
+        let rec = vec![("chr1".to_string(), 4_000_000u64)];
+        let segs = vec![
+            call("chr1", 0, 1_000_000, 0.58, 3),
+            call("chr1", 1_000_000, 2_000_000, 1.0, 4),
+            call("chr1", 2_000_000, 3_000_000, 1.6, 5),
+            call("chr1", 3_000_000, 4_000_000, 2.3, 5),
+        ];
+        let m = build(&segs, &rec, "", "hg38", None).unwrap();
+        assert_eq!(m.cn_bp[4], 1_000_000, "CN 3");
+        assert_eq!(m.cn_bp[8], 1_000_000, "CN 4");
+        assert_eq!(m.cn_bp[5], 1_000_000, "CN 5-7");
+        assert_eq!(m.cn_bp[9], 1_000_000, ">= 8 copies, from log2 >= 2.00");
     }
 
     #[test]

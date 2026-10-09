@@ -227,6 +227,58 @@ class OneLegendOnThePage(unittest.TestCase):
         self.assertNotIn('CN≥5 Amplification</div>', src)
 
 
+class TheWholePage(unittest.TestCase):
+    """Rendered end to end: the coverage bar and the Run command box."""
+
+    LENGTHS = {'chr1': 4_000_000, 'chr2': 4_000_000}
+    SEGS = [('chr1', 0, 1_000_000, 0.58, 3), ('chr1', 1_000_000, 2_000_000, 1.0, 4),
+            ('chr1', 2_000_000, 3_000_000, 1.6, 5), ('chr1', 3_000_000, 4_000_000, 2.3, 5),
+            ('chr2', 0, 4_000_000, 0.0, 2)]
+    CMD = ("/opt/cnunify run --bam /data/S.bam --fasta /ref/mm10.fa --bin-size 50000 "
+           "--min-bin-depth-fraction 0.2 --gc-method loess --reference mm10 --sample-id S")
+
+    def render(self, command_line):
+        import json, subprocess, tempfile
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__('shutil').rmtree, d, ignore_errors=True)
+        rows = ['chrom\tstart\tend\tlog2_ratio\tcn_state']
+        rows += [f'{c}\t{a}\t{b}\t{l}\t{cn}' for c, a, b, l, cn in self.SEGS]
+        (d / 'S.cn_profile.tsv').write_text('\n'.join(rows) + '\n')
+        summ = {'sample_id': 'S', 'reference': 'mm10', 'assay': 'WGS', 'bin_size': 50000,
+                'method': 'loess', 'method_used': 'none', 'n_segments': len(self.SEGS),
+                'chrom_lengths': self.LENGTHS}
+        if command_line:
+            summ['command_line'] = command_line
+        (d / 'S.run_summary.json').write_text(json.dumps(summ))
+        subprocess.run([sys.executable, str(ROOT / 'viewer' / 'generate_report.py'),
+                        str(d / 'S.cn_profile.tsv'), str(d / 'out.html')],
+                       check=True, capture_output=True)
+        return (d / 'out.html').read_text()
+
+    def test_the_bar_has_one_bucket_per_figure_colour(self):
+        html = self.render(self.CMD)
+        colour = {lab: col for _, lab, _, col in gr.GENOME_LEVELS}
+        for title, level in (('Gain (CN 3)', 'CN 3'), ('Gain (CN 4)', 'CN 4'),
+                             ('Amplification (CN 5–7)', 'CN 5–7'),
+                             ('Amplification (≥ 8 copies)', '≥ 8 copies')):
+            m = re.search(r'background:(#[0-9a-f]{6});[^"]*" title="' + re.escape(title) + r': ([\d.]+)%', html)
+            self.assertIsNotNone(m, f'no bar segment for {title}')
+            self.assertEqual(m.group(1), colour[level], f'{title} is not in the figure colour')
+            self.assertAlmostEqual(float(m.group(2)), 12.5, places=1)
+
+    def test_the_run_command_box_shows_the_recorded_command(self):
+        html = self.render(self.CMD)
+        box = html[html.index('Run command</div>'):]
+        box = box[:box.index('</pre>')]
+        for part in ('--min-bin-depth-fraction 0.2', '--gc-method loess', '--reference mm10'):
+            self.assertIn(part, box)
+        self.assertNotIn('Reconstructed', html)
+
+    def test_an_old_summary_falls_back_and_says_so(self):
+        html = self.render(None)
+        self.assertIn('Reconstructed from the run summary', html)
+
+
 class OnlyDrawnDataSetsTheRange(unittest.TestCase):
     def test_an_undrawn_chromosome_does_not_stretch_the_axis(self):
         # chrM is recorded but not plotted; at hundreds of copies it sits on the +5

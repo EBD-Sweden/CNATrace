@@ -19,6 +19,24 @@ the new colours and the mask handling.
 - Removed from v0.8.1: the copies axis, the y-range-from-calls rule with edge
   triangles, thick bars, and faded short segments.
 
+**The genome-coverage bar uses the figure's colours, one bucket per colour.** The
+bar had a single "Gain (CN 3–4)" and a single "Amplification (CN ≥ 5)" bucket in the
+old colours, so on the same page a colour meant different things in the bar and the
+figure. It now has CN 0, CN 1, CN 2, CN 3, CN 4, CN 5–7 and ≥ 8 copies in the figure's
+palette (≥ 8 from the segment's log2, as in the figure), plus the existing sex-chromosome,
+uncalled and masked buckets. The render model gains buckets 8 (CN 4) and 9 (≥ 8 copies);
+the existing bucket numbers keep their meaning, except that 4 and 5 now hold CN 3 and
+CN 5–7 alone.
+
+**The Run command box shows the command that was run.** It used to rebuild a
+`cnunify run` from a few summary fields, which printed the GC method used rather than
+the one requested, dropped every option it did not know (`--min-bin-depth-fraction`,
+`--reference`, `--t-threshold`, ...), and for a profile masked afterwards with
+`segment --blacklist` invented a `run` that never happened. It now shows the recorded
+command line, one option per line, and falls back to the reconstruction only for
+summaries from before v0.6.9, saying so. The duplicate raw command row in the metadata
+table is gone.
+
 **Fixed: two legends.** A hard-coded v0.7.x legend row ("CN=2 Normal · CN=3–4 Gain ·
 CN=1 Deletion · CN=0 Hom. deletion · CN≥5 Amplification", in the old colours) was still
 printed under the chart, beneath the new level legend. Present in v0.8.1.

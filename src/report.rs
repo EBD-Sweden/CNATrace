@@ -277,13 +277,16 @@ pub fn generate(
     let data_str = serde_json::to_string(&data)?;
 
     // ── coverage bar + legend (HTML) ──
-    let bar_defs: [(usize, &str, &str); 8] = [
-        (0, "#1d4ed8", "Hom. deletion, autosomal (CN=0)"),
-        (1, "#93c5fd", "Deletion, autosomal (CN=1)"),
+    // One bucket per colour of the genome figure, in the figure's palette.
+    let bar_defs: [(usize, &str, &str); 10] = [
+        (0, "#2166ac", "Hom. deletion, autosomal (CN 0)"),
+        (1, "#92c5de", "Deletion, autosomal (CN 1)"),
         (2, "#a78bfa", sex_legend.as_str()),
-        (3, "#9ca3af", "Normal (CN=2)"),
-        (4, "#f87171", "Gain (CN=3–4)"),
-        (5, "#b91c1c", "Amplification (CN≥5)"),
+        (3, "#9ca3af", "Normal (CN 2)"),
+        (4, "#fddbc7", "Gain (CN 3)"),
+        (8, "#f4a582", "Gain (CN 4)"),
+        (5, "#d6604d", "Amplification (CN 5–7)"),
+        (9, "#b2182b", "Amplification (≥ 8 copies)"),
         (6, "#e5e7eb", "Uncalled / unmappable"),
         (7, "#6b7280", "Masked (blacklisted, not evidence)"),
     ];
@@ -299,7 +302,12 @@ pub fn generate(
         } else {
             String::new()
         };
-        let txt = if b == 6 { "#6b7280" } else { "#fff" };
+        // Dark text on the light fills, or the percentage disappears.
+        let txt = if matches!(b, 1 | 4 | 6 | 8) {
+            "#374151"
+        } else {
+            "#fff"
+        };
         bar.push_str(&format!(
             "<div class=\"cn-seg\" style=\"width:{p:.3}%;background:{col};color:{txt}\" title=\"{lbl}: {p:.2}%\">{label}</div>"
         ));

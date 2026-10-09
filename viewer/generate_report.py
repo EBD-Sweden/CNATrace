@@ -12,7 +12,7 @@ If cn_bins.tsv exists alongside the profile, bin-level scatter is included.
 If run_summary.json exists alongside the profile, metadata is shown.
 """
 
-import sys, os, re, csv, json
+import sys, os, re, csv, json, shlex
 from html import escape
 from pathlib import Path
 import plotly.graph_objects as go
@@ -491,8 +491,10 @@ def main():
     # — exclude log2 < -3.5 (mappability floor / assembly gaps)
     # — split chrX CN<2 into its own bucket (sex-chr hemizygosity, not somatic deletion)
     _std_chroms = set(chrom_order)
-    # buckets: 0=auto hom-del, 1=auto del, 2=chrX del, 3=normal, 4=gain, 5=amp
-    _bp = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 7: 0}
+    # buckets: 0 CN 0, 1 CN 1, 2 sex chromosome below CN 2, 3 CN 2, 4 CN 3, 5 CN 5-7,
+    # 6 uncalled, 7 masked, 8 CN 4, 9 >= 8 copies -- the same numbering as
+    # render_model.rs. One bucket per colour of the genome figure.
+    _bp = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 7: 0, 8: 0, 9: 0}
     _primary_bp = 0   # the X (or Z) alone — the note's 'spans N% of chrX' needs it
     for s in segments:
         c = s['chrom'] if s['chrom'].startswith('chr') else 'chr' + s['chrom']
@@ -514,7 +516,10 @@ def main():
         elif cn == 0:   _bp[0] += length
         elif cn == 1:   _bp[1] += length
         elif cn == 2:   _bp[3] += length
-        elif cn <= 4:   _bp[4] += length
+        elif cn == 3:   _bp[4] += length
+        elif cn == 4:   _bp[8] += length
+        elif s['log2_ratio'] >= AMP_HIGH_LOG2:
+            _bp[9] += length   # `call` stops at state 5; >= 8 copies is from log2
         else:           _bp[5] += length
 
     _ref_total_bp = sum(chrom_sizes.get(c, 0) for c in chrom_order)
@@ -851,6 +856,32 @@ def genome_figure(segments, bins, chrom_order, chrom_sizes):
     return fig
 
 
+def format_command(cmdline):
+    """A recorded command line, one option per line, for the Run command box.
+
+    The program and subcommand stay on the first line; each `--flag value` pair gets a
+    line of its own, joined with shell continuations so it can be pasted back as is.
+    """
+    try:
+        toks = shlex.split(cmdline)
+    except ValueError:
+        return cmdline
+    if len(toks) < 2:
+        return cmdline
+    lines = [shlex.join(toks[:2])]
+    i = 2
+    while i < len(toks):
+        t = toks[i]
+        if (t.startswith('--') and '=' not in t and i + 1 < len(toks)
+                and not toks[i + 1].startswith('--')):
+            lines.append('  ' + shlex.join([t, toks[i + 1]]))
+            i += 2
+        else:
+            lines.append('  ' + shlex.quote(t))
+            i += 1
+    return ' \\\n'.join(lines)
+
+
 def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
                chrx_loss_pct, chrx_frac, is_mouse, summary, chrom_order, chrom_sizes,
                species_src='', plotlyjs=True, assembly='', sex_chrom=None,
@@ -868,19 +899,21 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
     gc_skip    = summary.get('gc_skipped_due_to_weak_bias', None)
     runtime    = summary.get('runtime_total_s', '')
 
-    # CN distribution bar
-    # buckets: 0=hom-del, 1=del, 2=sex-chr, 3=normal, 4=gain, 5=amp, 6=uncalled,
-    #          7=masked (blacklisted). Masked is deliberately neither a deletion nor
+    # CN distribution bar: one bucket per colour of the genome figure, in its palette.
+    # buckets: 0 CN 0, 1 CN 1, 2 sex chromosome below CN 2, 3 CN 2, 4 CN 3, 8 CN 4,
+    #          5 CN 5-7, 9 >= 8 copies, 6 uncalled, 7 masked (blacklisted). Masked is deliberately neither a deletion nor
     #          uncalled: "we declined to look" is a different statement from "nothing
     #          was there", and conflating them is what produced the recurrent
     #          pericentromeric CN 0/1 calls that the v0.7.3 mask removes.
     _bar_defs = [
-        (0, '#1d4ed8', 'Hom. deletion, autosomal (CN=0)'),
-        (1, '#93c5fd', 'Deletion, autosomal (CN=1)'),
+        (0, '#2166ac', 'Hom. deletion, autosomal (CN 0)'),
+        (1, '#92c5de', 'Deletion, autosomal (CN 1)'),
         (2, '#a78bfa', (', '.join(sex_chroms_ordered) + ' at CN<2') if sex_chroms_ordered else 'sex chromosome at CN<2'),
-        (3, '#9ca3af', 'Normal (CN=2)'),
-        (4, '#f87171', 'Gain (CN=3–4)'),
-        (5, '#b91c1c', 'Amplification (CN≥5)'),
+        (3, '#9ca3af', 'Normal (CN 2)'),
+        (4, '#fddbc7', 'Gain (CN 3)'),
+        (8, '#f4a582', 'Gain (CN 4)'),
+        (5, '#d6604d', 'Amplification (CN 5–7)'),
+        (9, '#b2182b', 'Amplification (≥ 8 copies)'),
         (6, '#e5e7eb', 'Uncalled / unmappable'),
         (7, '#6b7280', 'Masked (blacklisted, not evidence)'),
     ]
@@ -891,7 +924,8 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
         if _pct < 0.05:
             continue
         _label_str = f'{_pct:.1f}%' if _pct > 3 else ''
-        _txt_color = '#6b7280' if _bucket == 6 else '#fff'
+        # Dark text on the light fills, or the percentage disappears.
+        _txt_color = '#374151' if _bucket in (1, 4, 6, 8) else '#fff'
         _segs_html += (f'<div class="cn-seg" style="width:{_pct:.3f}%;background:{_col};color:{_txt_color}" '
                        f'title="{_lbl}: {_pct:.2f}%">{_label_str}</div>')
         _leg_html  += (f'<div class="cn-li"><div class="cn-swatch" style="background:{_col}"></div>'
@@ -1018,12 +1052,6 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
             # the renderer's version as if it were the run's.
             meta_rows += row('cnunify version',
                              'unknown <span class="badge">summary predates version recording</span>')
-        # The exact invocation, so the run can be repeated without re-deriving
-        # every default from the parsed fields above.
-        cmdline = summary.get('command_line') or ''
-        if cmdline:
-            meta_rows += row('Run command',
-                             f'<code style="word-break:break-all">{escape(cmdline)}</code>')
     # Outside the `if summary:` block: the genome layout is chosen even when there
     # is no summary, and that choice is exactly what used to go wrong silently.
     if species_src:
@@ -1039,28 +1067,42 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
         _badge = f' <span class="badge">{escape(species_src)}</span>'
         meta_rows += (f'<tr><td class="ml">Genome</td><td class="mv">{_sp}{_badge}</td></tr>')
 
-        # reconstruct command from summary fields
-        cmd_parts = ['cnunify run']
-        input_path = summary.get('input_path', '')
-        fasta_path = summary.get('fasta', '')
-        input_type = summary.get('input_type', 'bam')
-        flag = '--bam' if input_type == 'bam' else '--counts'
-        if input_path:  cmd_parts.append(f'  {flag} {input_path}')
-        if fasta_path and input_type == 'bam':
-            cmd_parts.append(f'  --fasta {fasta_path}')
-        if assay:       cmd_parts.append(f'  --assay {assay}')
-        if bin_size:    cmd_parts.append(f'  --bin-size {bin_size}')
-        mq = summary.get('min_mapq')
-        if mq is not None: cmd_parts.append(f'  --min-mapq {mq}')
-        if method and method not in ('auto', ''):
-            cmd_parts.append(f'  --gc-method {method}')
-        if n_bins:      cmd_parts.append(f'  --output-bins')
-        out = summary.get('output_profile', '')
-        if out:         cmd_parts.append(f'  --output {out}')
-        cmd_str = ' \\\n'.join(cmd_parts)
+        # The command that produced this profile, as recorded. Rebuilding it from the
+        # parsed summary fields got it wrong: it printed the GC method actually used
+        # instead of the one requested, dropped flags it did not know
+        # (--min-bin-depth-fraction, --reference, --t-threshold), and for a profile
+        # masked afterwards with `segment --blacklist` it invented a `run`. Only a
+        # summary that predates command recording falls back to the reconstruction,
+        # and says so.
+        cmdline = summary.get('command_line') or ''
+        cmd_note = ''
+        if cmdline:
+            cmd_str = escape(format_command(cmdline))
+        else:
+            cmd_parts = ['cnunify run']
+            input_path = summary.get('input_path', '')
+            fasta_path = summary.get('fasta', '')
+            input_type = summary.get('input_type', 'bam')
+            flag = '--bam' if input_type == 'bam' else '--counts'
+            if input_path:  cmd_parts.append(f'  {flag} {input_path}')
+            if fasta_path and input_type == 'bam':
+                cmd_parts.append(f'  --fasta {fasta_path}')
+            if assay:       cmd_parts.append(f'  --assay {assay}')
+            if bin_size:    cmd_parts.append(f'  --bin-size {bin_size}')
+            mq = summary.get('min_mapq')
+            if mq is not None: cmd_parts.append(f'  --min-mapq {mq}')
+            if method and method not in ('auto', ''):
+                cmd_parts.append(f'  --gc-method {method}')
+            if n_bins:      cmd_parts.append(f'  --output-bins')
+            out = summary.get('output_profile', '')
+            if out:         cmd_parts.append(f'  --output {out}')
+            cmd_str = escape(' \\\n'.join(cmd_parts))
+            cmd_note = ('<div class="cn-note">ⓘ Reconstructed from the run summary, which '
+                        'predates command recording (v0.6.9); options not stored in the '
+                        'summary are missing.</div>')
         cmd_html = f'''<div class="card">
     <div class="card-title">Run command</div>
-    <pre class="cmd-block">{cmd_str}</pre>
+    <pre class="cmd-block">{cmd_str}</pre>{cmd_note}
   </div>'''
 
     return f"""<!DOCTYPE html>
