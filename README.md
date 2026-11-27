@@ -1,384 +1,246 @@
-# cnunify — Minimal CNA Detection from Multi-Omics Coverage Tracks
+# CNATrace
 
-**Pipeline:** `count → GC-correct → segment → call`
+CNATrace extracts a genome-wide copy-number (CN) profile from any DNA-based sequencing
+assay that broadly samples the genome: WGS, ChIP-seq, ATAC-seq, Hi-C, GPSeq, RADICL-seq.
+Such assays produce reads in proportion to the number of DNA copies present, so a CN
+profile is already in the data. CNATrace reads it out with one command, from a BAM or a
+Hi-C contact matrix, without a matched normal sample.
 
-Same command works on WGS, ATAC-seq, RNA-seq and other BAM-derived coverage inputs.
-For matrix-style assays, both `.hic` and `.cool` / `.mcool` are now handled natively in Rust for raw contact marginal extraction.
+It is meant as a routine quality-control step: check which karyotype a cell line stock
+actually carries before interpreting the experiment done on it.
 
-## Support status
+- **Database:** <https://cnatrace.ebdsweden.com> holds the CN profiles of 6,666 public human
+  samples (control ChIP-seq from GEO and ENCODE, Hi-C from 4DN) and of the Oli-neu case
+  study, searchable by cell line.
+- **Paper:** Huang H, Yip WH, *et al.* *CNATrace uncovers hidden karyotypic confounders in
+  cell lines* (manuscript in preparation). See [Citation](#citation).
 
-| Input | Status | Notes |
-|---|---|---|
-| `.bam` | Supported | Primary path today |
-| `.cool` | Supported | Native Rust HDF5-backed reader for 1D marginals |
-| `.mcool` | Supported | Native Rust reader; selects closest resolution group |
-| `.hic` | Supported | Native Rust parser for raw cis-contact marginals |
-
-The codebase is currently being hardened for paper-quality reproducibility:
-- unit tests on core segmentation / calling / IO / benchmark logic
-- CLI integration tests
-- safer CLI validation
-- structured per-sample output for Nextflow / ECS style orchestration
-- CI checks for Rust + Python helper scripts
+```
+count reads per bin  →  correct GC bias  →  segment (CBS)  →  call CN states  →  HTML report
+```
 
 ## Install
 
-One self-contained binary, no build, no Python, no root.
-
-**This repository is private until the paper is published**, so the installer needs a
-GitHub token with `repo` scope (ask Hao for access):
+One self-contained binary. No Python, no root, nothing to compile.
 
 ```bash
-export GH_TOKEN=ghp_yourtoken
-curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
-     https://raw.githubusercontent.com/EBD-Sweden/CNATrace/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/EBD-Sweden/CNATrace/main/install.sh | sh
+cnatrace --version
 ```
 
-With the GitHub CLI logged in (`gh auth login`) you can skip the token plumbing:
+The installer puts `cnatrace` in `~/.local/bin` (change with `CNATRACE_INSTALL_DIR`) and
+verifies its SHA-256. Pin a release with `CNATRACE_VERSION=v0.9.0`.
+
+Prebuilt binaries are for x86_64 Linux with glibc ≥ 2.31 (Ubuntu 20.04+, Debian 11+,
+RHEL/Rocky 9, most clusters). On other systems, build from source or use the container.
+
+**From source** (needs Rust, cmake and clang; HDF5 and htslib are built in):
 
 ```bash
-gh api -H 'Accept: application/vnd.github.raw' \
-  repos/EBD-Sweden/CNATrace/contents/install.sh | sh
-```
-
-Once the repo is public this becomes the plain one-liner, no token:
-`curl -fsSL https://raw.githubusercontent.com/EBD-Sweden/CNATrace/main/install.sh | sh`
-
-This downloads a prebuilt `cnunify` to `~/.local/bin` (override with `CNATRACE_INSTALL_DIR`)
-and verifies its SHA-256. **Prebuilt binaries are currently x86_64 Linux only**
-(glibc ≥ 2.30 — Ubuntu 20.04+, Debian 11+, RHEL/Rocky 9, most HPC clusters).
-On arm64 (Apple Silicon, Grace/GB10) build from source — see below. On HPC/older
-systems, use the container instead:
-
-```bash
-# Docker
-docker run --rm -v "$PWD:/data" ghcr.io/ebd-sweden/cnatrace cnunify run --bam /data/sample.bam ...
-# Apptainer / Singularity (rootless, for clusters)
-apptainer run docker://ghcr.io/ebd-sweden/cnatrace cnunify run --bam sample.bam ...
-```
-
-See [`PACKAGING.md`](PACKAGING.md) for the full distribution plan (installer, containers,
-release process) and how the results view and public dataset finder are shipped.
-
-## Build from source
-
-Only needed for development. Requires cmake (to build the bundled HDF5) and clang:
-
-```bash
-# System deps (Ubuntu/Debian)
 sudo apt-get install -y clang libclang-dev cmake libbz2-dev liblzma-dev zlib1g-dev
-
-# No Python is required for the mainline BAM / cool / mcool / hic runtime path.
-cargo build --release
-# binary at: target/release/cnunify
+git clone https://github.com/EBD-Sweden/CNATrace && cd CNATrace
+cargo build --release          # binary: target/release/cnatrace
 ```
 
-## Usage
+**Container** (Docker, or Apptainer on a cluster):
 
-### Full pipeline (one shot)
 ```bash
-cnunify run \
+docker build -t cnatrace .
+docker run --rm -v "$PWD:/data" cnatrace run --bam /data/sample.bam --fasta /data/hg38.fa --output-dir /data/results/sample
+```
+
+## Quick start
+
+```bash
+cnatrace run \
   --bam sample.bam \
   --fasta hg38.fa \
-  --bin-size 50000 \
-  --output sample_cn.tsv
+  --sample-id sample --assay ChIP --reference hg38 \
+  --bin-size 50000 --min-mapq 30 \
+  --output-dir results/sample
+
+cnatrace report --profile results/sample/sample.cn_profile.tsv
+# open results/sample/sample.report.html in a browser
 ```
 
-### Orchestration-friendly per-sample output directory
-```bash
-cnunify run \
-  --bam sample.bam \
-  --fasta hg38.fa \
-  --bin-size 50000 \
-  --sample-id K562_WGS \
-  --assay WGS \
-  --reference hg38 \
-  --output-dir results/K562_WGS
-```
+The FASTA must be the assembly the reads were aligned to; it is used for GC correction.
+For Hi-C, replace `--bam` with `--cool` (`.cool` or `.mcool`) or `--hic` (Juicer `.hic`).
 
-This writes:
-- `results/K562_WGS/K562_WGS.cn_profile.tsv`
-- `results/K562_WGS/run_manifest.tsv`
-- `results/K562_WGS/run_summary.json`
+**The defaults are not a recommendation.** `--min-mapq` defaults to 0, which lets
+multi-mapping reads inflate coverage in repeats. Set it; the values used in the paper are
+[below](#parameters-used-in-the-paper).
 
-`run_summary.json` includes machine-readable batch metadata like:
-- total runtime
-- per-stage runtimes (`count`, `correct`, `segment`, `call`)
-- CN-state bucket counts (`cn_state_0` … `cn_state_5_plus`)
+## Input
 
-### Aggregate many run summaries after a batch sweep
-```bash
-cnunify summarize-runs \
-  --results-dir results \
-  --output results/run_summaries.tsv
-```
-
-This scans for nested `run_summary.json` files and writes a combined TSV (or JSON with `--format json`).
-
-### `.cool` input
-```bash
-cnunify run \
-  --cool sample.cool \
-  --fasta hg38.fa \
-  --bin-size 50000 \
-  --output sample_cn.tsv
-```
-
-### `.hic` input
-```bash
-cnunify run \
-  --hic sample.hic \
-  --fasta hg38.fa \
-  --bin-size 50000 \
-  --output sample_cn.tsv
-```
-
-### Step by step
-```bash
-cnunify count   --bam sample.bam --bin-size 50000 --output counts.tsv
-cnunify correct --counts counts.tsv --fasta hg38.fa --output corrected.tsv
-cnunify segment --corrected corrected.tsv --output segments.tsv
-cnunify call    --segments segments.tsv --output cn_profile.tsv
-```
-
-## Output format
-
-```text
-chrom  start      end        log2_ratio  cn_state
-chr1   0          12500000   0.010       2
-chr1   12500000   34000000   0.550       3
-chr1   34000000   35500000   -0.980      1
-```
-
-## GC correction methods
-
-`--gc-method` normalises coverage before segmentation. Omit it and cnunify
-auto-selects per `--assay`:
-
-| method | what it models | notes |
-|---|---|---|
-| `loess` | local regression of count on **GC content** | the default for WGS, ATAC, Hi-C, ChIP, RADICL, GPSeq, CAGE |
-| `modal` | kernel **mode** of counts per GC band | default for CUT&TAG; the mode resists amplified outliers that would drag a mean |
-| `none` | nothing — raw counts | default for CUT&RUN and RNA-seq, where coverage is driven by enrichment/expression rather than GC |
-| `quantile` | quantile-normalises each GC bucket to the genome-wide distribution | experimental |
-| `markov` | expected count from a k-mer **sequence** model (richer than GC%) | experimental |
-
-Every method divides the bin's own count by a modelled background, so **per-bin
-resolution is preserved**: `cn_bins.tsv` always carries real per-bin signal.
-
-For WGS, correction is skipped automatically when the GC–coverage r² is below
-`--gc-bias-threshold` (default 0.3), because correcting an absent bias only adds
-noise. The run summary records this as `method_used: none` with
-`gc_skipped_due_to_weak_bias: true`.
-
-> **`hmm` is not a GC-correction method** and was removed from `--gc-method` in
-> v0.6.8. It normalised each bin by its own fitted *depth state* — and since a run
-> of elevated depth is exactly what an amplification looks like, it removed the
-> copy-number signal it was supposed to preserve (~8% of the chr5/chr15 amplitude
-> survived on a test ChIP sample). The model is useful, but as a **segmenter**:
-> see `--segmenter hmm` below.
-
-## Segmentation
-
-`--segmenter` chooses how corrected bins are grouped into segments. Both run
-*after* GC correction.
-
-| | `cbs` (default) | `hmm` |
-|---|---|---|
-| method | recursively tests for the single best split (circular binary segmentation) | assigns every bin to one of `--hmm-states` global levels with sticky transitions, then merges runs |
-| levels | decided locally per split | shared genome-wide, so the same log2 level is labelled consistently |
-| knobs | `--t-threshold` (3.0), `--min-bins` (5) — same for every assay | `--hmm-states` (6), `--hmm-iters` (20), `--hmm-self-trans` (0.999) |
-| behaviour | conservative — fewer, longer segments | more granular; raise `--hmm-self-trans` for longer segments (it saturates near 0.999) |
-
-On a test ChIP sample: CBS 346 segments, HMM 1 413. Both retain the amplification
-(HMM ~93% of the CBS amplitude); they differ in granularity, not in whether the
-signal survives.
-
-```bash
-cnunify run --bam sample.bam --fasta mm10.fa --assay ChIP \
-  --gc-method loess --segmenter hmm --output-dir results/sample
-```
-
-## CN state thresholds (CNVkit defaults)
-
-| log2 ratio | CN state |
+| Flag | Accepts |
 |---|---|
-| < −1.10 | 0 (homozygous deletion) |
-| < −0.40 | 1 (het deletion) |
-| ≤ 0.30 | 2 (diploid) |
-| ≤ 0.85 | 3 (single gain) |
-| ≤ 1.30 | 4 (two-copy gain) |
-| > 1.30 | 5+ (amplification) |
+| `--bam` | Coordinate-sorted, indexed BAM: WGS, ChIP-seq, ATAC-seq, GPSeq, RADICL-seq DNA tags |
+| `--cool` | Hi-C `.cool` or multi-resolution `.mcool` (the resolution closest to `--bin-size` is used) |
+| `--hic` | Juicer `.hic` |
+| `--fasta` | Reference FASTA with its `.fai` index |
 
-## BAF allele-imbalance QC (optional, WGS only)
+Hi-C profiles come from raw (unbalanced) cis-contact marginals, read natively; no cooler
+or Juicer installation is needed.
 
-Coverage alone cannot tell a real amplification from a coverage artifact, and it
-is blind to copy-neutral loss-of-heterozygosity (LOH — total copies still 2 but
-one parental allele lost). The `baf` subcommand adds that orthogonal signal from
-germline heterozygous SNP allele depths, and refines the CN calls:
+CUT&RUN and CUT&Tag are accepted (`--assay CUTRUN`, `--assay CUTTAG`) but their coverage
+is dominated by enrichment, and they did not recover copy number reliably in our tests.
 
-```bash
-# 1. Extract this sample's own het SNP allele depths from a VCF:
-bcftools query -i 'GT="het"' -f '%CHROM\t%POS\t[%AD]\n' sample.vcf.gz > sample.het.tsv
+## Output
 
-# 2. Combine with the cnunify CN profile:
-cnunify baf \
-  --snps sample.het.tsv \
-  --cn-profile results/sample/sample.cn_profile.tsv \
-  --output results/sample/sample.baf_calls.tsv
-```
+`cnatrace run --output-dir results/sample` writes, with one shared stem:
 
-For each CN segment it computes **f030** (the fraction of het SNPs whose B-allele
-frequency lies more than 0.30 from 0.5, i.e. clearly allele-imbalanced),
-z-scores it against a diploid baseline (CN=2 segments of `--baseline-chrom`,
-default `chr15`), and emits a `combined_call`:
-
-| CN state | allele balance | combined_call | meaning |
-|---|---|---|---|
-| ≥4 | imbalanced | `HIGH_CONF_AMP` | real amplification (coverage + allele skew agree) |
-| ≥4 | balanced | `ARTIFACT_OR_CN3` | coverage gain not backed by allele skew — likely artifact / CN3 |
-| 2 | imbalanced | `LOH_COPYNEUTRAL` | copy-neutral LOH the depth signal misses |
-| 2 | balanced | `DIPLOID` | normal |
-
-WGS only: in enrichment assays (ATAC/ChIP/CUT&*) allele balance reflects
-allele-specific regulation, not copy number, so BAF is not a valid CN signal there.
-Key flags: `--min-depth` (3), `--imbalance` (0.30), `--z-threshold` (3.0),
-`--baseline-chrom` (chr15), `--min-snps-per-segment` (10).
-
-## HTML Report
-
-After a run, generate an interactive self-contained HTML report:
-
-```bash
-cnunify report --profile results/SAMPLE/SAMPLE.cn_profile.tsv
-# → results/SAMPLE/SAMPLE.report.html   (or pass --output <path>)
-```
-
-If `SAMPLE.cn_bins.tsv` and `run_summary.json` exist alongside the profile, they are picked up automatically.
-
-**Genome.** The assembly comes from `run_summary.json` (`reference`), which `cnunify run`
-writes — so on the normal path there is nothing to pass. For a profile that arrived without
-its summary, give it explicitly:
-
-```bash
-cnunify report --profile SAMPLE.cn_profile.tsv --genome mm10    # mm10 | mm9 | hg38 | hg19
-```
-
-Runs from v0.7.1 onward record the chromosome lengths they used in `run_summary.json`
-(`chrom_lengths`, from the BAM header or the cooler `chroms` table), and the report
-prefers those over any assembly name — exact for any genome, including ones with no
-built-in size table. The name is kept as a label.
-
-Without recorded lengths, a named build is looked up (hg38, hg19, mm10, mm9). Without
-either, the report **stops** rather than guess. It is not inferred from chromosome
-names: rat has chr1–20 and would read as human, and a wrong assembly produces a
-plausible-looking but wrong figure — on a real mm10 sample, rendering it as human moved
-CN=2 from 54.7% to 48.3% and left 11.7% of the plot blank. Only human and mouse are
-supported; a declared assembly the coordinates do not fit is flagged in the report.
-
-**Bin-level detail.** `cnunify run` writes `<sample>.cn_bins.tsv` by default and the report
-picks it up automatically, giving the per-bin scatter under the segment calls. Pass
-`--no-output-bins` to skip it — the report then shows segments only, without saying so.
-
-**File size.** Each report embeds plotly.js (~4.7 MB) so it works offline and survives being
-sent on its own. For a whole cohort in one directory, `--plotlyjs directory` writes
-`plotly.min.js` once beside the reports and shrinks each to ~34 kB — 50 samples go from
-~235 MB to ~7 MB. A report moved away from that file renders blank, so keep `embed` (the
-default) for anything you send onward.
-
-**Cache location.** The engine unpacks to `$CNUNIFY_CACHE_DIR`, else `$XDG_CACHE_HOME`, else
-`~/.cache`, else the temp dir — whichever is writable first. Set `CNUNIFY_CACHE_DIR` on a
-cluster with a read-only home. The directory name includes a fingerprint of the bundled
-script, so upgrading cnunify always re-unpacks rather than reusing an older renderer.
-
-**Engine.** `cnunify report` renders with **Plotly**, the renderer behind every validated
-report (WebGL bin + segment layers, legend toggles, 3x PNG export, CN distribution bar).
-Plotly 6.6.0 — which bundles plotly.js v3.4.0 — **ships inside the binary**; the only
-runtime requirement is `python3 >= 3.9` on PATH. Nothing is installed system-wide, no venv,
-no pip, no network. On first use it unpacks into the cache directory (about 2 s); later runs
-take ~1.8 s. Point `CNUNIFY_PYTHON` at a specific interpreter if needed.
-
-The output is one self-contained HTML file (~15 MB for a 25 kb WGS profile, Plotly.js
-inlined) that works offline. See `--plotlyjs directory` above to share one copy of
-plotly.js across a directory of reports.
-
-For a machine with no `python3`, `--engine rust` renders a canvas report. It has fewer
-features — a static plot, so no zoom, hover, legend toggles or PNG export — so prefer the
-default when comparing against existing reports. The CN numbers are identical.
-
-Size is driven by the per-bin data, not the engine; Plotly adds a fixed ~4.7 MB for
-plotly.js on top:
-
-| profile | `--engine rust` | default (Plotly) |
-|---|---|---|
-| 105 segments, no `cn_bins.tsv` | 17 kB | 4.8 MB |
-| 109,268 bins / 1,283 segments (25 kb WGS) | 3.7 MB | 14.4 MB |
-
-(An earlier version of this section claimed ~100–200 kB for the canvas report; that holds
-only for a profile with no bin-level data.)
-
-**Reading it:** points on a flat line at **log2 = -5** are **no-coverage bins, not
-deletions** — assembly N-gaps, repeats where `--min-mapq` removed every read, and absent
-chromosomes (on `bicro-CD16`, 7,669 of 109,032 bins, 3,666 of them chrY).
-
-### What it shows
-
-| Panel | Description |
+| File | Content |
 |---|---|
-| **Genome-wide CN profile** | Interactive Plotly scatter — bins (grey dots) + CBS segments (colored lines). Zoom/pan, hover tooltips showing chrom, position, log₂ ratio and CN state. PNG export (3× scale) via toolbar. |
-| **Genome coverage by CN state** | Length-weighted horizontal bar showing % of reference genome in each CN class. |
-| **Run metadata** | Assay, reference, bin size, GC correction details, runtime. |
-| **Run command** | Reconstructed `cnunify run` command for reproducibility. |
+| `sample.cn_profile.tsv` | One row per segment: `chrom start end log2_ratio cn_state status` |
+| `sample.cn_bins.tsv` | One row per bin: `chrom start end log2_ratio` (GC-corrected) |
+| `sample.run_summary.json` | Version, the literal command line, chromosome lengths, GC statistics, runtimes, CN-state counts |
+| `sample.run_manifest.tsv` | The same run as one TSV row, for batch bookkeeping |
+| `sample.report.html` | Written by `cnatrace report`: interactive, self-contained, works offline |
 
-### Segment color coding
+`status` is `called`, `masked` (inside the `--blacklist` BED) or `nocov` (no coverage). Masked and
+no-coverage rows carry `log2_ratio = -5` and `cn_state = -1`; they are not deletions.
 
-Segment colors match the CN distribution bar panel exactly:
+## Method
 
-| Color | Hex | CN state |
+**Counting.** Reads are counted in fixed-width bins. Unmapped, secondary, supplementary,
+QC-fail and duplicate-flagged reads are skipped, as are reads below `--min-mapq`.
+`--min-bin-depth-fraction` zeroes bins below that fraction of the genome-wide median depth.
+
+**GC correction.** `--gc-method` is chosen from `--assay` unless given:
+
+| Method | Model | Default for |
 |---|---|---|
-| Grey | `#9ca3af` | CN=2 Normal |
-| Light blue | `#93c5fd` | CN=1 Deletion |
-| Dark blue | `#1d4ed8` | CN=0 Hom. deletion |
-| Salmon | `#f87171` | CN=3–4 Gain |
-| Dark red | `#b91c1c` | CN≥5 Amplification |
+| `loess` | local regression of count on GC content | WGS, ATAC, HiC, ChIP, RADICL, GPSeq, CAGE |
+| `modal` | kernel mode of the counts in each GC band | CUTTAG |
+| `none` | raw counts | CUTRUN, RNAseq |
+| `quantile`, `markov` | experimental | |
 
-Use the **Bins** / **Segments** legend toggles (top-right of plot) to show/hide each layer. A color swatch legend is shown below the plot.
+For WGS, correction is skipped when the GC–coverage r² is below `--gc-bias-threshold`
+(0.3): correcting a bias that is absent only adds noise. The summary records this as
+`method_used: none`.
 
-### Species detection
+**Normalisation.** log₂ ratios are taken against the genome-wide median bin count.
 
-Mouse genomes (mm9/mm10/GRCm) are detected automatically from `run_summary.json` → correct chromosome set and sizes are used for both the genome plot and CN distribution bar.
+**Segmentation.** Circular binary segmentation, `--t-threshold 3.0`, `--min-bins 5`.
+`--segmenter hmm` is an alternative that assigns bins to `--hmm-states` shared levels.
 
-## Validation plan
+**Calling.** Each segment gets an integer CN state from its log₂ ratio:
 
-1. **Round 1** — Run on WGS BAMs, compare to CNVkit ground truth
-2. **Round 2** — Run same command on ATAC-seq / Hi-C / RNA-contact / RNA-seq BAMs
-3. **Round 3** — Add corrections only where data shows a specific problem
+| log₂ ratio | CN state |
+|---|---|
+| < −1.10 | 0 |
+| −1.10 to < −0.40 | 1 |
+| −0.40 to 0.30 | 2 |
+| > 0.30 to 0.85 | 3 |
+| > 0.85 to 1.30 | 4 |
+| > 1.30 | 5+ |
 
-## Development checks
+The report additionally marks segments at log₂ ≥ 2.0 as ≥ 8 copies.
+
+**Masking.** `--blacklist regions.bed` excludes bins that overlap the BED from GC
+correction, median normalisation and segmentation, and draws them blank. `run` applies it
+while counting; `segment --blacklist` applies it to an existing `cn_bins.tsv`. The mask
+used for the public database, built from diploid tissue profiles as described in the
+paper, is in this repository: [`masks/hg38.control_depleted.v3.bed`](masks/hg38.control_depleted.v3.bed)
+(123 regions, 281 Mb of the hg38 autosomes).
+
+## Parameters used in the paper
+
+| | Oli-neu case study (mm10) | Public database (hg38) |
+|---|---|---|
+| Bin size | 25 kb | 50 kb |
+| `--min-mapq` | 20 (ATAC-seq: 40; Hi-C: not applicable) | 30 (Hi-C: not applicable) |
+| GC correction | LOESS; skipped for WGS at r² < 0.3 | LOESS |
+| Segmentation | CBS, t = 3.0, min 5 bins | CBS, t = 3.0, min 5 bins |
+| `--min-bin-depth-fraction` | — | 0.2 |
+| Mask | — | `hg38.control_depleted.v3.bed` |
+| Release | v0.6.5 | v0.7.2-dev (counting, GC correction), v0.8.2 (segmentation, calling) |
+
+A public-database profile is reproduced from its BAM in three steps:
 
 ```bash
-make ci
+cnatrace run --bam sample.bam --fasta hg38.fa --sample-id sample --assay ChIP --reference hg38 \
+  --bin-size 50000 --min-mapq 30 --min-bin-depth-fraction 0.2 --gc-method loess \
+  --t-threshold 3 --min-bins 5 --output-dir results/sample
+cd results/sample
+cnatrace segment --corrected sample.cn_bins.tsv --blacklist hg38.control_depleted.v3.bed \
+  --output sample.seg.tsv --t-threshold 3 --min-bins 5
+cnatrace call --segments sample.seg.tsv --output sample.cn_profile.tsv
 ```
 
-This runs:
-- Python syntax checks for helper/viewer scripts
-- Rust formatting / check / tests
-- Python unit tests for format extraction helpers
+The command was named `cnunify` up to v0.8.2, and that name appears in the result files of
+the database (`cnunify_version`, the recorded command line). Copy-number calling in v0.9.0
+is unchanged from v0.8.2; only the name differs.
 
-## Architecture
+## The HTML report
 
-```text
-src/
-├── main.rs             CLI (run / count / correct / segment / call / benchmark)
-├── io.rs               Shared types + TSV I/O
-├── count.rs            Step 1 — read counting per bin (rust-htslib)
-├── gc_correct.rs       Step 2 — GC correction methods + shared utilities
-├── segment.rs          Step 3 — deterministic CBS segmentation
-├── call.rs             Step 4 — discrete CN state assignment
-├── benchmark.rs        Bin-level benchmark metrics
-├── grid_search.rs      Parameter sweeps
-└── final_benchmark.rs  Best-params evaluation vs external truth
-
-scripts/
-└── extract_counts.py   Legacy/helper extraction utilities (not used by the native cool/hic mainline)
+```bash
+cnatrace report --profile results/sample/sample.cn_profile.tsv     # → sample.report.html
 ```
+
+The report shows the genome-wide profile (grey bins, segments coloured by CN level, masked
+spans in their own track), the share of the genome at each CN level, the run metadata and
+the command that produced the run. Zoom, hover and PNG export work offline.
+
+- **Genome.** Chromosome lengths come from the run summary, where `run` records them
+  from the BAM header or the matrix. For a profile without its summary, pass
+  `--genome hg38 | hg19 | mm10 | mm9`. Without either, the report stops; it does not guess
+  the assembly from chromosome names.
+- **Bins.** `sample.cn_bins.tsv` beside the profile is picked up automatically and drawn
+  under the segments. Without it the report shows segments only.
+- **Size.** Each report embeds plotly.js (about 4.7 MB). For a cohort,
+  `--plotlyjs directory` writes one `plotly.min.js` beside the reports instead; such a
+  report must stay next to that file.
+- **Requirements.** `python3` ≥ 3.9 on PATH; Plotly ships inside the binary and unpacks
+  once into `$CNATRACE_CACHE_DIR` (else `$XDG_CACHE_HOME`, `~/.cache`, the temp
+  directory). `CNATRACE_PYTHON` selects an interpreter. Where there is no Python,
+  `--engine rust` draws a static report with the same numbers.
+
+## Other commands
+
+| Command | Purpose |
+|---|---|
+| `count`, `correct`, `segment`, `call` | The four steps of `run`, one at a time |
+| `summarize-runs --results-dir DIR` | Collect every run summary under a directory into one table |
+| `compare` | Compare two profiles of the same genome, e.g. two assays of one sample |
+| `baf` | WGS only: test CN calls against the allele balance of heterozygous SNPs, and flag copy-neutral LOH |
+| `benchmark`, `grid-search`, `hmm-search`, `final-benchmark` | Development: score methods and parameters against a truth profile |
+
+`cnatrace <command> --help` lists every option.
+
+A Nextflow wrapper that runs one sample per task from a samplesheet is in
+[`nextflow/`](nextflow/README.md).
+
+## Development
+
+```bash
+make ci      # formatting, cargo check, Rust tests, Python tests of the report
+```
+
+```
+src/main.rs            command line
+src/count.rs           read counting (rust-htslib)
+src/cool.rs, hic.rs    native .cool/.mcool and .hic readers
+src/gc_correct.rs      GC correction
+src/mask.rs            BED masks
+src/segment.rs         CBS and HMM segmentation
+src/call.rs            CN states
+src/render_model.rs    what the report draws, computed once
+src/report*.rs         report engines; viewer/generate_report.py is the Plotly renderer
+src/baf.rs, compare.rs, summarize.rs, benchmark.rs, grid_search.rs
+```
+
+Changes per release are in [`CHANGELOG.md`](CHANGELOG.md).
+
+## Licence
+
+The source is open under the [PolyForm Noncommercial License 1.0.0](LICENSE): free to use,
+modify and share for any non-commercial purpose, which includes academic and public
+research. Commercial use needs a separate licence from EBD Sweden AB.
+
+## Citation
+
+Huang H\*, Yip WH\*, Stumberger G, Li S, Gradin K, Bouwman BAM, *et al.* CNATrace uncovers
+hidden karyotypic confounders in cell lines. Manuscript in preparation (2026).
+
+A DOI will be added here when the preprint is posted.

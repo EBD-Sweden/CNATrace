@@ -10,13 +10,13 @@ use tempfile::{tempdir, NamedTempFile};
 
 #[test]
 fn run_requires_exactly_one_input_source() {
-    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    let mut cmd = Command::cargo_bin("cnatrace").unwrap();
     cmd.args(["run", "--fasta", "dummy.fa", "--output", "out.tsv"]);
     cmd.assert().failure().stderr(predicate::str::contains(
         "Provide exactly one of --bam, --cool, or --hic",
     ));
 
-    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    let mut cmd = Command::cargo_bin("cnatrace").unwrap();
     cmd.args([
         "run", "--bam", "a.bam", "--cool", "b.cool", "--fasta", "dummy.fa", "--output", "out.tsv",
     ]);
@@ -27,7 +27,7 @@ fn run_requires_exactly_one_input_source() {
 
 #[test]
 fn run_rejects_missing_input_file() {
-    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    let mut cmd = Command::cargo_bin("cnatrace").unwrap();
     cmd.args([
         "run",
         "--bam",
@@ -48,7 +48,7 @@ fn run_rejects_missing_fasta_file() {
     let fake_bam = dir.path().join("test.bam");
     fs::write(&fake_bam, b"fake").unwrap();
 
-    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    let mut cmd = Command::cargo_bin("cnatrace").unwrap();
     cmd.args([
         "run",
         "--bam",
@@ -82,7 +82,7 @@ fn correct_cli_generates_output_from_counts_and_fasta() {
     .unwrap();
     fs::write(&fasta, ">chr1\nACGTACGTACGT\n").unwrap();
 
-    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    let mut cmd = Command::cargo_bin("cnatrace").unwrap();
     cmd.args([
         "correct",
         "--counts",
@@ -126,7 +126,7 @@ fn segment_and_call_cli_round_trip_on_synthetic_data() {
     )
     .unwrap();
 
-    let mut segment_cmd = Command::cargo_bin("cnunify").unwrap();
+    let mut segment_cmd = Command::cargo_bin("cnatrace").unwrap();
     segment_cmd.args([
         "segment",
         "--corrected",
@@ -136,7 +136,7 @@ fn segment_and_call_cli_round_trip_on_synthetic_data() {
     ]);
     segment_cmd.assert().success();
 
-    let mut call_cmd = Command::cargo_bin("cnunify").unwrap();
+    let mut call_cmd = Command::cargo_bin("cnatrace").unwrap();
     call_cmd.args([
         "call",
         "--segments",
@@ -160,7 +160,7 @@ fn run_cool_output_dir_writes_contract_files() {
 
     fs::write(&fasta, ">chr1\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n").unwrap();
 
-    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    let mut cmd = Command::cargo_bin("cnatrace").unwrap();
     cmd.args([
         "run",
         "--cool",
@@ -211,7 +211,7 @@ fn run_hic_output_dir_writes_contract_files() {
 
     fs::write(&fasta, ">chr1\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n").unwrap();
 
-    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    let mut cmd = Command::cargo_bin("cnatrace").unwrap();
     cmd.args([
         "run",
         "--hic",
@@ -299,7 +299,7 @@ fn summarize_runs_aggregates_run_summary_files() {
     .unwrap();
 
     let out = results_dir.join("run_summaries.tsv");
-    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    let mut cmd = Command::cargo_bin("cnatrace").unwrap();
     cmd.args([
         "summarize-runs",
         "--results-dir",
@@ -393,7 +393,7 @@ fn build_minimal_cool_file(as_mcool: bool) -> NamedTempFile {
         .create("count")
         .unwrap();
 
-    // Close cleanly before the spawned cnunify opens this file. Closing the File
+    // Close cleanly before the spawned cnatrace opens this file. Closing the File
     // alone does not do it: HDF5 keeps a file open until every object inside it is
     // released, so these group handles have to go first.
     //
@@ -502,7 +502,7 @@ fn run_rejects_hmm_as_a_gc_method() {
     let fasta = dir.path().join("ref.fa");
     fs::write(&fasta, b">chr1\nACGT\n").unwrap();
 
-    let mut cmd = Command::cargo_bin("cnunify").unwrap();
+    let mut cmd = Command::cargo_bin("cnatrace").unwrap();
     cmd.args([
         "run",
         "--bam",
@@ -535,7 +535,7 @@ fn two_runs_in_one_output_dir_keep_separate_metadata() {
 
     let cools: Vec<NamedTempFile> = (0..2).map(|_| build_minimal_cool_file(false)).collect();
     for (sample, cool) in ["sample_a", "sample_b"].iter().zip(&cools) {
-        let mut cmd = Command::cargo_bin("cnunify").unwrap();
+        let mut cmd = Command::cargo_bin("cnatrace").unwrap();
         cmd.args([
             "run",
             "--cool",
@@ -589,7 +589,7 @@ fn per_bin_output_is_on_by_default_and_can_be_turned_off() {
     ] {
         let cool = build_minimal_cool_file(false);
         let out = dir.path().join(sample);
-        let mut cmd = Command::cargo_bin("cnunify").unwrap();
+        let mut cmd = Command::cargo_bin("cnatrace").unwrap();
         cmd.args([
             "run",
             "--cool",
@@ -655,7 +655,7 @@ fn resegmenting_with_a_mask_records_the_mask_and_carries_the_summary_forward() {
     )
     .unwrap();
 
-    Command::cargo_bin("cnunify")
+    Command::cargo_bin("cnatrace")
         .unwrap()
         .args([
             "segment",

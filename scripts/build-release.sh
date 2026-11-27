@@ -1,16 +1,16 @@
 #!/bin/sh
-# Build a portable cnunify release tarball.
+# Build a portable cnatrace release tarball.
 #
 # Compiles inside an old-glibc base image (Debian bullseye, glibc 2.31) so the
 # resulting binary runs on essentially every currently-supported Linux — HPC
 # clusters (RHEL/Rocky 9), Ubuntu 20.04+, Debian 11+ — not just the newer glibc
 # on the dev host. This works because htslib / HDF5 / bz2 / lzma / zlib are
-# already statically linked (see `ldd target/release/cnunify` — only glibc is
+# already statically linked (see `ldd target/release/cnatrace` — only glibc is
 # dynamic).
 #
 # Usage:  scripts/build-release.sh [VERSION]
 #   VERSION defaults to vX.Y.Z from Cargo.toml.
-# Output: dist/cnunify-<VERSION>-<target>.tar.gz  (+ .sha256)
+# Output: dist/cnatrace-<VERSION>-<target>.tar.gz  (+ .sha256)
 # Requires: Docker.
 set -eu
 
@@ -29,7 +29,7 @@ esac
 command -v docker >/dev/null 2>&1 || { echo "error: Docker is required." >&2; exit 1; }
 
 IMAGE="rust:1-bullseye"           # Debian 11 = glibc 2.31
-NAME="cnunify-${VERSION}-${target}"
+NAME="cnatrace-${VERSION}-${target}"
 OUT="$ROOT/dist"
 BUILD="$OUT/_build"               # separate target dir so we don't clobber ./target
 mkdir -p "$OUT"
@@ -48,16 +48,16 @@ docker run --rm -v "$ROOT:/src" -w /src \
   export PATH="/opt/cmake-${CMV}-linux-${A}/bin:$PATH"
   cmake --version | head -1
   cargo build --release --locked --target-dir /src/dist/_build
-  strip /src/dist/_build/release/cnunify
+  strip /src/dist/_build/release/cnatrace
   chown -R "$HUID:$HGID" /src/dist    # so the host user owns the artifacts
 '
 
-bin="$BUILD/release/cnunify"
+bin="$BUILD/release/cnatrace"
 [ -f "$bin" ] || { echo "error: build did not produce $bin" >&2; exit 1; }
 
 echo "==> Packaging"
 stage="$(mktemp -d)"
-cp "$bin" "$stage/cnunify"
+cp "$bin" "$stage/cnatrace"
 [ -f README.md ] && cp README.md "$stage/" || true
 for l in LICENSE LICENSE.txt LICENSE.md COPYING; do [ -f "$l" ] && cp "$l" "$stage/"; done
 ( cd "$stage" && tar -czf "$OUT/$NAME.tar.gz" ./* )
@@ -74,5 +74,5 @@ cat "$OUT/$NAME.tar.gz.sha256"
 echo
 echo "    glibc requirement of the built binary:"
 docker run --rm -v "$OUT:/o" "$IMAGE" sh -c \
-  'objdump -T /o/_build/release/cnunify 2>/dev/null | grep -oE "GLIBC_[0-9.]+" | sort -V | tail -1' \
+  'objdump -T /o/_build/release/cnatrace 2>/dev/null | grep -oE "GLIBC_[0-9.]+" | sort -V | tail -1' \
   2>/dev/null || true

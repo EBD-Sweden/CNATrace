@@ -2,10 +2,10 @@
 nextflow.enable.dsl=2
 
 /*
- * cnunify — Unified CNA Detection Pipeline
+ * cnatrace — Unified CNA Detection Pipeline
  *
  * Manifest-first execution for local runs, Nextflow, and future ECS / public
- * dataset sweeps. One sample = one isolated cnunify run.
+ * dataset sweeps. One sample = one isolated cnatrace run.
  *
  * Usage:
  *   nextflow run main.nf \
@@ -23,7 +23,7 @@ params.samplesheet = null
 params.bam_dir     = null
 params.fasta       = null
 params.bin_size    = 50000
-params.method      = 'hmm'
+params.method      = 'loess'
 params.outdir      = 'results'
 params.help        = false
 
@@ -48,7 +48,7 @@ def require_value(row, key) {
 if (params.help) {
     log.info """
     ╔══════════════════════════════════════════════════════╗
-    ║  cnunify — Nextflow batch runner                    ║
+    ║  cnatrace — Nextflow batch runner                    ║
     ╚══════════════════════════════════════════════════════╝
     Usage:
       nextflow run main.nf [options]
@@ -108,7 +108,7 @@ if (params.samplesheet) {
         }
 }
 
-process CNUNIFY_RUN {
+process CNATRACE_RUN {
     tag { "${sample_id}:${input_type}" }
     publishDir params.outdir, mode: 'copy', overwrite: true
 
@@ -126,7 +126,7 @@ process CNUNIFY_RUN {
             : "--cool ${input_file}"
 
     """
-    cnunify run \
+    cnatrace run \
       ${inputArg} \
       --fasta ${fasta} \
       --bin-size ${bin_size} \
@@ -139,7 +139,7 @@ process CNUNIFY_RUN {
 }
 
 workflow {
-    run_ch = CNUNIFY_RUN(samples_ch)
+    run_ch = CNATRACE_RUN(samples_ch)
 
     run_ch.view { sample_id, sample_dir ->
         "✅ ${sample_id} → ${sample_dir}/${sample_id}.cn_profile.tsv"

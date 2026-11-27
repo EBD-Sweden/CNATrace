@@ -1259,7 +1259,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("cnunify_fasta_{nanos}.fa"));
+        let path = std::env::temp_dir().join(format!("cnatrace_fasta_{nanos}.fa"));
         fs::write(&path, b">chr1\nacgt\n>chr2 desc\nNNgc\n").unwrap();
 
         let seqs = load_fasta(path.to_str().unwrap()).unwrap();

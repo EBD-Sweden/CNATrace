@@ -1,32 +1,19 @@
 #!/bin/sh
-# CNATrace (cnunify) installer — downloads a prebuilt binary, no build, no root.
+# CNATrace installer — downloads a prebuilt binary, no build, no root.
 #
-# The repository is PRIVATE until the paper is published, so a GitHub token (or
-# an authenticated `gh`) is required. Collaborators:
-#
-#   export GH_TOKEN=ghp_yourtoken
-#   curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
-#        https://raw.githubusercontent.com/EBD-Sweden/CNATrace/main/install.sh | sh
-#
-# or, if the GitHub CLI is installed and logged in (`gh auth login`):
-#
-#   gh api -H 'Accept: application/vnd.github.raw' \
-#     repos/EBD-Sweden/CNATrace/contents/install.sh | sh
-#
-# Once the repo is public, the plain one-liner works with no token:
 #   curl -fsSL https://raw.githubusercontent.com/EBD-Sweden/CNATrace/main/install.sh | sh
 #
 # Options (environment variables):
 #   CNATRACE_VERSION   tag to install (default: latest)
 #   CNATRACE_INSTALL_DIR   install location (default: ~/.local/bin)
-#   CNATRACE_TOKEN / GH_TOKEN / GITHUB_TOKEN   token for the private repo
+#   CNATRACE_TOKEN / GH_TOKEN / GITHUB_TOKEN   GitHub token, only needed for a private fork
 #
 # Installs a single self-contained binary. Only prerequisite is a reasonably
 # modern Linux (glibc >= 2.31) or macOS. Nothing else — no Python, no cargo.
 set -eu
 
 REPO="EBD-Sweden/CNATrace"
-BIN="cnunify"
+BIN="cnatrace"
 VERSION="${CNATRACE_VERSION:-latest}"
 INSTALL_DIR="${CNATRACE_INSTALL_DIR:-$HOME/.local/bin}"
 TOKEN="${CNATRACE_TOKEN:-${GH_TOKEN:-${GITHUB_TOKEN:-}}}"
@@ -87,10 +74,9 @@ else
 fi
 if ! dl_api "$rel_url" "$rel_json" "application/vnd.github+json"; then
   if [ -z "$TOKEN" ]; then
-    err "could not read the release list.
-  This repository is PRIVATE until the paper is published, so a token is required:
-      export GH_TOKEN=ghp_yourtoken   # a GitHub PAT with 'repo' scope
-  then re-run this installer. Ask Hao for access if you do not have a token."
+    err "could not read ${rel_url}.
+  Check the network connection, or set CNATRACE_VERSION=vX.Y.Z to a release that exists.
+  For a private fork, set GH_TOKEN to a token with access to it."
   fi
   err "could not read ${rel_url} — check that the token has 'repo' scope and access to ${REPO}."
 fi

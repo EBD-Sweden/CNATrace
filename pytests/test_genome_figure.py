@@ -234,7 +234,7 @@ class TheWholePage(unittest.TestCase):
     SEGS = [('chr1', 0, 1_000_000, 0.58, 3), ('chr1', 1_000_000, 2_000_000, 1.0, 4),
             ('chr1', 2_000_000, 3_000_000, 1.6, 5), ('chr1', 3_000_000, 4_000_000, 2.3, 5),
             ('chr2', 0, 4_000_000, 0.0, 2)]
-    CMD = ("/opt/cnunify run --bam /data/S.bam --fasta /ref/mm10.fa --bin-size 50000 "
+    CMD = ("/opt/cnatrace run --bam /data/S.bam --fasta /ref/mm10.fa --bin-size 50000 "
            "--min-bin-depth-fraction 0.2 --gc-method loess --reference mm10 --sample-id S")
 
     def render(self, command_line):

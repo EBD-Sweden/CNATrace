@@ -111,8 +111,8 @@ pub struct RunSummary {
     /// *requested*; behaviour has changed between versions under identical
     /// arguments (assay-specific CBS in v0.6.5, `hmm` removed from --gc-method in
     /// v0.6.8), so the arguments alone do not identify what actually happened.
-    #[serde(default)]
-    pub cnunify_version: String,
+    #[serde(default, alias = "cnunify_version")]
+    pub cnatrace_version: String,
     /// The literal argv of the invocation, shell-quoted. Reproducing a run from
     /// the parsed fields means re-deriving every default; this is the command to
     /// re-run. Older summaries predate the field and leave it empty.
@@ -347,7 +347,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("cnunify_{name}_{nanos}.tsv"))
+        std::env::temp_dir().join(format!("cnatrace_{name}_{nanos}.tsv"))
     }
 
     #[test]

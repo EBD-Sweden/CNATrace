@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-cnunify — format-aware count extractor
-Converts any supported input format to a counts.tsv for the cnunify pipeline.
+cnatrace — format-aware count extractor
+Converts any supported input format to a counts.tsv for the cnatrace pipeline.
 
 Supported formats:
   .bam              → samtools view + bin counting
@@ -86,13 +86,13 @@ def extract_cool(path: str, bin_size: int, output: str):
 
 def extract_hic(path: str, bin_size: int, output: str):
     _ = (path, bin_size, output)
-    sys.exit(".hic extraction is handled natively by the Rust cnunify binary; Python path disabled")
+    sys.exit(".hic extraction is handled natively by the Rust cnatrace binary; Python path disabled")
 
 
 # ── .bam fallback ─────────────────────────────────────────────────────────────
 
 def extract_bam(path: str, bin_size: int, output: str):
-    """Shell out to samtools for BAM counting (mirrors cnunify count step)."""
+    """Shell out to samtools for BAM counting (mirrors cnatrace count step)."""
     import collections
 
     print(f"[bam] Reading header...", file=sys.stderr)
@@ -140,7 +140,7 @@ def _write_counts(rows, output: str):
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
 def main():
-    p = argparse.ArgumentParser(description="cnunify format-aware count extractor")
+    p = argparse.ArgumentParser(description="cnatrace format-aware count extractor")
     p.add_argument("--input", required=True, help="Input file (.bam, .cool, .mcool, .hic)")
     p.add_argument("--bin-size", type=int, default=50000)
     p.add_argument("--output", required=True, help="Output counts TSV")
@@ -148,7 +148,7 @@ def main():
     args = p.parse_args()
 
     fmt = args.format or detect_format(args.input)
-    print(f"[cnunify] Input format: {fmt}", file=sys.stderr)
+    print(f"[cnatrace] Input format: {fmt}", file=sys.stderr)
 
     if fmt == "cool":
         extract_cool(args.input, args.bin_size, args.output)

@@ -6,7 +6,7 @@ Usage:
     python generate_report.py <cn_profile.tsv> [output.html] [--genome mm10|hg38]
 
 The assembly is normally read from run_summary.json (`reference`), which
-`cnunify run` writes. Pass --genome only for a profile without its summary.
+`cnatrace run` writes. Pass --genome only for a profile without its summary.
 
 If cn_bins.tsv exists alongside the profile, bin-level scatter is included.
 If run_summary.json exists alongside the profile, metadata is shown.
@@ -129,7 +129,7 @@ def resolve_genome(summary, cli_genome):
                 f"  Known builds: {', '.join(sorted(set(ASSEMBLY_ALIASES.values())))}.\n"
                 f"  A build is not mapped onto a similar one — hg19 drawn on hg38 lengths\n"
                 f"  silently misplaces every coordinate and skews the CN percentages.\n"
-                f"  Re-run with a newer cnunify so run_summary.json records the actual\n"
+                f"  Re-run with a newer cnatrace so run_summary.json records the actual\n"
                 f"  chromosome lengths, and any assembly will work."
             )
         order, sizes = ASSEMBLIES[key]
@@ -147,8 +147,8 @@ def resolve_genome(summary, cli_genome):
             return order, sizes, key, 'run_summary reference'
 
     # 3. nothing to go on.
-    how = ('cnunify report --profile <profile.tsv> --genome mm10'
-           if os.environ.get('CNUNIFY_VERSION')
+    how = ('cnatrace report --profile <profile.tsv> --genome mm10'
+           if os.environ.get('CNATRACE_VERSION')
            else 'generate_report.py <profile.tsv> [out.html] --genome mm10')
     sys.exit(
         "ERROR: cannot determine the genome for this profile.\n"
@@ -157,7 +157,7 @@ def resolve_genome(summary, cli_genome):
         "  would read as human, and a wrong assembly yields a plausible-looking but\n"
         "  incorrect figure rather than an obvious error.\n"
         "  Either:\n"
-        "    - re-run so run_summary.json records it:  cnunify run --reference mm10 ...\n"
+        "    - re-run so run_summary.json records it:  cnatrace run --reference mm10 ...\n"
         f"    - or state it here:  {how}\n"
         f"  Known builds: {', '.join(sorted(set(ASSEMBLY_ALIASES.values())))}."
     )
@@ -360,8 +360,8 @@ def main():
     # `--genome X` may appear anywhere; everything else is positional. The
     # pipeline normally supplies the assembly via run_summary.json, so this flag
     # is only needed for a profile that arrived without its summary.
-    argv, cli_genome, model_path = [], os.environ.get('CNUNIFY_GENOME') or None, None
-    plotlyjs_mode = os.environ.get('CNUNIFY_PLOTLYJS') or 'embed'
+    argv, cli_genome, model_path = [], os.environ.get('CNATRACE_GENOME') or None, None
+    plotlyjs_mode = os.environ.get('CNATRACE_PLOTLYJS') or 'embed'
     it = iter(sys.argv[1:])
     for a in it:
         if a == '--model':
@@ -441,7 +441,7 @@ def main():
 
     sample_name = summary.get('sample_id') or profile_path.stem.replace('.cn_profile', '')
 
-    # The resolved view, computed once by `cnunify report` and handed over. Deriving
+    # The resolved view, computed once by `cnatrace report` and handed over. Deriving
     # it here too is what let three v0.7.1 fixes land on one engine and not the other,
     # so the model wins whenever it is supplied; the local path below is the fallback
     # for running this script standalone.
@@ -585,7 +585,7 @@ def main():
 # change both together. ColorBrewer RdBu, one colour per level, so depth reads as
 # darkness on both sides of diploid.
 #
-# The log2 ranges are cnunify's call thresholds (src/call.rs, log2_to_cn). `call` stops
+# The log2 ranges are cnatrace's call thresholds (src/call.rs, log2_to_cn). `call` stops
 # at state 5 ("5+"), so the >= 8 copies level is decided from the segment's log2.
 GENOME_LEVELS = [
     # key, legend label,  log2 range,          segment colour
@@ -1037,20 +1037,20 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
         # can differ (re-rendering an old profile), and the run version is what
         # explains the numbers: behaviour has changed under identical arguments
         # (assay-specific CBS in v0.6.5, `hmm` dropped from --gc-method in v0.6.8).
-        run_ver = summary.get('cnunify_version') or ''
-        rpt_ver = os.environ.get('CNUNIFY_VERSION') or ''
+        run_ver = summary.get('cnatrace_version') or summary.get('cnunify_version') or ''
+        rpt_ver = os.environ.get('CNATRACE_VERSION') or ''
         if run_ver and rpt_ver and run_ver != rpt_ver:
-            meta_rows += row('cnunify version',
+            meta_rows += row('CNATrace version',
                              f'{escape(run_ver)} <span class="badge">run</span>'
                              f' · {escape(rpt_ver)} <span class="badge">rendered this report</span>')
         elif run_ver or rpt_ver:
             label = 'run' if run_ver else 'rendered this report'
-            meta_rows += row('cnunify version',
+            meta_rows += row('CNATrace version',
                              f'{escape(run_ver or rpt_ver)} <span class="badge">{label}</span>')
         else:
             # Pre-v0.6.9 summaries carry no version. Say so rather than showing
             # the renderer's version as if it were the run's.
-            meta_rows += row('cnunify version',
+            meta_rows += row('CNATrace version',
                              'unknown <span class="badge">summary predates version recording</span>')
     # Outside the `if summary:` block: the genome layout is chosen even when there
     # is no summary, and that choice is exactly what used to go wrong silently.
@@ -1079,7 +1079,7 @@ def build_html(sample_name, segments, bins, dels, gains, amps, cn_dist,
         if cmdline:
             cmd_str = escape(format_command(cmdline))
         else:
-            cmd_parts = ['cnunify run']
+            cmd_parts = ['cnatrace run']
             input_path = summary.get('input_path', '')
             fasta_path = summary.get('fasta', '')
             input_type = summary.get('input_type', 'bam')
@@ -1176,7 +1176,7 @@ a{{color:#0d6efd}}
     <table class="meta-table">{meta_rows}</table>
   </div>'''}
 </div>
-<div class="footer">Generated by cnunify &mdash; <a href="https://github.com/EBD-Sweden/CNATrace">CNATrace</a></div>
+<div class="footer">Generated by <a href="https://github.com/EBD-Sweden/CNATrace">CNATrace</a></div>
 </body>
 </html>"""
 

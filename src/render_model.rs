@@ -117,8 +117,8 @@ pub fn resolve(
                  \x20 would read as human, and a wrong assembly yields a plausible-looking but\n\
                  \x20 incorrect figure rather than an obvious error.\n\
                  \x20 Either:\n\
-                 \x20   - re-run so run_summary.json records it:  cnunify run --reference mm10 ...\n\
-                 \x20   - or state it here:  cnunify report --profile <profile.tsv> --genome mm10\n\
+                 \x20   - re-run so run_summary.json records it:  cnatrace run --reference mm10 ...\n\
+                 \x20   - or state it here:  cnatrace report --profile <profile.tsv> --genome mm10\n\
                  \x20 Known builds: hg19, hg38, mm10, mm9."
             ),
         },

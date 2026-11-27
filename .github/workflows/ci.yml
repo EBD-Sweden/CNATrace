@@ -51,11 +51,11 @@ jobs:
 
       # The report engine is compiled into the binary from viewer/, and rendering
       # needs python3 in the runtime image. Both were missing and neither shows up
-      # in `cargo test`: the build failed only inside Docker, and `cnunify report`
+      # in `cargo test`: the build failed only inside Docker, and `cnatrace report`
       # only failed once someone ran it in the container. So build the image and
       # actually render a report in it.
       - name: Build image
-        run: docker build -t cnunify:ci .
+        run: docker build -t cnatrace:ci .
 
       - name: Render a report inside the container
         run: |
@@ -67,7 +67,7 @@ jobs:
           # HOME is deliberately left unset: the engine cache must fall back to a
           # writable location instead of failing on an unwritable home.
           docker run --rm -u "$(id -u):$(id -g)" -e HOME= \
-            -v "$PWD/ci-out:/data" cnunify:ci \
+            -v "$PWD/ci-out:/data" cnatrace:ci \
             report --profile /data/sample.cn_profile.tsv --genome mm10
           test -s "$PWD/ci-out/sample.report.html"
           grep -q 'plotly' "$PWD/ci-out/sample.report.html"

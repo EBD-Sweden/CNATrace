@@ -169,7 +169,7 @@ fn resolve_run_outputs(
         .unwrap_or_else(|| infer_sample_id(input_path));
 
     if let Some(output) = output {
-        // --output used to write neither a manifest nor a summary, so `cnunify
+        // --output used to write neither a manifest nor a summary, so `cnatrace
         // report` had no metadata, no run command, and no reference — which made
         // it lay mouse samples out on human chromosomes. Write both next to the
         // profile so --output and --output-dir produce the same evidence.
@@ -238,7 +238,7 @@ fn cn_state_histogram(calls: &[io::CnCall]) -> [usize; 6] {
 /// Unified CNA detection from multi-omics coverage inputs.
 /// Pipeline: count → GC-correct → segment → call
 #[derive(Parser)]
-#[command(name = "cnunify", version, about)]
+#[command(name = "cnatrace", version, about)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -265,7 +265,7 @@ enum Commands {
         /// Direct output profile path
         #[arg(long)]
         output: Option<String>,
-        /// Per-sample output directory. When used, cnunify writes:
+        /// Per-sample output directory. When used, cnatrace writes:
         ///   <dir>/<sample_id>.cn_profile.tsv
         ///   <dir>/run_manifest.tsv
         ///   <dir>/run_summary.json
@@ -581,7 +581,7 @@ enum Commands {
         ///   bcftools query -i 'GT="het"' -f '%CHROM\t%POS\t[%AD]\n' sample.vcf.gz
         #[arg(long)]
         snps: String,
-        /// cn_profile.tsv from `cnunify run` for the same sample.
+        /// cn_profile.tsv from `cnatrace run` for the same sample.
         #[arg(long)]
         cn_profile: String,
         /// Output TSV of per-segment BAF calls.
@@ -612,7 +612,7 @@ enum Commands {
     /// validated report. It needs only python3 >= 3.9 on PATH; Plotly itself ships in
     /// the binary, so there is nothing to install and no network access.
     Report {
-        /// cn_profile.tsv produced by `cnunify run`.
+        /// cn_profile.tsv produced by `cnatrace run`.
         #[arg(long)]
         profile: String,
         /// Output HTML path. Default: <dir>/<sample>.report.html next to the profile.
@@ -625,7 +625,7 @@ enum Commands {
         #[arg(long, default_value = "plotly", value_parser = ["plotly", "rust"])]
         engine: String,
         /// Reference assembly: mm10/mm9 or hg38/hg19. Normally unnecessary —
-        /// `cnunify run` records it in run_summary.json and the report reads it
+        /// `cnatrace run` records it in run_summary.json and the report reads it
         /// from there. Supply it only for a profile separated from its summary;
         /// without either, the report stops rather than guess the assembly.
         #[arg(long)]
@@ -645,7 +645,7 @@ fn main() -> Result<()> {
     // Disable HDF5's advisory file locking before anything can initialise the
     // library. HDF5 reads this variable once, at library init, so setting it later
     // — as cool.rs did on its retry path — is a no-op, which is why the retry
-    // never actually helped. cnunify only ever *reads* .cool/.mcool files, so the
+    // never actually helped. cnatrace only ever *reads* .cool/.mcool files, so the
     // lock buys nothing and costs real failures: a reader hits EAGAIN whenever
     // another process still has the file open, and on NFS/Lustre locking may be
     // unavailable entirely. An explicit setting from the user still wins.
@@ -876,7 +876,7 @@ timepoints for CN inference and interpret results with caution."
             // not the sample id: under --output the profile name comes from the
             // flag while sample_id is inferred from the BAM, so the two diverged
             // (OLINEU_WGS_bicro_CD16.cn_profile.tsv beside
-            // OLINEU_WGS_bicro-CD16.cn_bins.tsv) and `cnunify report` — which
+            // OLINEU_WGS_bicro-CD16.cn_bins.tsv) and `cnatrace report` — which
             // looks for <profile stem>.cn_bins.tsv — silently dropped the bins
             // track with no warning.
             // On by default; --output-bins is still accepted and means the same.
@@ -918,7 +918,7 @@ timepoints for CN inference and interpret results with caution."
                 let summary = RunSummary {
                     chrom_lengths,
                     n_other_contigs,
-                    cnunify_version: env!("CARGO_PKG_VERSION").to_string(),
+                    cnatrace_version: env!("CARGO_PKG_VERSION").to_string(),
                     command_line: shell_quoted_argv(),
                     sample_id: sample_id.clone(),
                     input_type: input_type.to_string(),
@@ -1065,7 +1065,7 @@ timepoints for CN inference and interpret results with caution."
             // own summary is carried forward when one sits beside it, so the new result
             // keeps its assembly lengths and sample identity instead of losing them.
             if let Some(mut sum) = carry_forward_summary(&corrected) {
-                sum.cnunify_version = env!("CARGO_PKG_VERSION").to_string();
+                sum.cnatrace_version = env!("CARGO_PKG_VERSION").to_string();
                 sum.command_line = shell_quoted_argv();
                 sum.n_segments = segments.len();
                 sum.cbs_t = t_threshold;

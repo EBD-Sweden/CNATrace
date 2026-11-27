@@ -19,7 +19,7 @@ class ExtractCountsTests(unittest.TestCase):
     def test_extract_hic_is_disabled_in_python(self):
         with self.assertRaises(SystemExit) as ctx:
             extract_counts.extract_hic("sample.hic", 50000, "counts.tsv")
-        self.assertIn("Rust cnunify binary", str(ctx.exception))
+        self.assertIn("Rust cnatrace binary", str(ctx.exception))
 
 
 if __name__ == "__main__":

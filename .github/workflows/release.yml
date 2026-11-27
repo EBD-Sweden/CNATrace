@@ -1,9 +1,9 @@
 name: release
 
-# Builds portable cnunify binaries and attaches them to the GitHub Release when a
+# Builds portable cnatrace binaries and attaches them to the GitHub Release when a
 # version tag is pushed. install.sh downloads these assets. Optional — if you cut
 # releases from a VM instead, run scripts/build-release.sh and upload with:
-#   gh release create vX.Y.Z dist/cnunify-*.tar.gz dist/cnunify-*.sha256
+#   gh release create vX.Y.Z dist/cnatrace-*.tar.gz dist/cnatrace-*.sha256
 on:
   push:
     tags: ["v*"]
@@ -66,18 +66,18 @@ jobs:
       - name: Build
         run: |
           cargo build --release --locked
-          strip target/release/cnunify
+          strip target/release/cnatrace
 
       - name: Package
         run: |
           ver="${{ steps.v.outputs.version }}"
-          name="cnunify-${ver}-x86_64-unknown-linux-gnu"
+          name="cnatrace-${ver}-x86_64-unknown-linux-gnu"
           mkdir -p "dist/$name"
-          cp target/release/cnunify "dist/$name/"
-          cp README.md "dist/$name/" || true
+          cp target/release/cnatrace "dist/$name/"
+          cp README.md LICENSE "dist/$name/"
           tar -czf "dist/$name.tar.gz" -C "dist/$name" .
           ( cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256" )
-          echo "glibc requirement:"; objdump -T target/release/cnunify | grep -oE 'GLIBC_[0-9.]+' | sort -V | tail -1
+          echo "glibc requirement:"; objdump -T target/release/cnatrace | grep -oE 'GLIBC_[0-9.]+' | sort -V | tail -1
 
       - name: Publish release assets
         uses: softprops/action-gh-release@v2

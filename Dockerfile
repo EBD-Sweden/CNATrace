@@ -29,15 +29,15 @@ RUN cargo build --release --locked
 # ── Runtime stage ─────────────────────────────────────────────────────────────
 FROM debian:bookworm-slim
 
-# cnunify links rust-htslib statically and never shells out to samtools, so the
+# cnatrace links rust-htslib statically and never shells out to samtools, so the
 # runtime image only needs the compression libs (production audit MEDIUM #9) —
-# plus python3, which `cnunify report` runs the bundled Plotly engine with.
+# plus python3, which `cnatrace report` runs the bundled Plotly engine with.
 # Plotly itself is inside the binary; this is the bare interpreter, no pip.
 RUN apt-get update && apt-get install -y \
     libbz2-1.0 liblzma5 zlib1g python3 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder /build/target/release/cnunify /usr/local/bin/cnunify
+COPY --from=builder /build/target/release/cnatrace /usr/local/bin/cnatrace
 
-ENTRYPOINT ["cnunify"]
+ENTRYPOINT ["cnatrace"]
 CMD ["--help"]

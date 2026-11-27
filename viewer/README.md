@@ -1,4 +1,4 @@
-# cnunify viewer
+# cnatrace viewer
 
 Two separate tools live here:
 
@@ -13,7 +13,7 @@ Two separate tools live here:
 
 This is the **original Plotly report** — the renderer behind the validated reports on
 `seth` (e.g. `CD16_report.html`). It is the reference output: richer than the
-Plotly-free `cnunify report` built into the Rust binary, and the one to use when a
+Plotly-free `cnatrace report` built into the Rust binary, and the one to use when a
 report must match the existing figures.
 
 > **Plotly is pinned to 6.6.0** (`requirements.txt`), which bundles **plotly.js v3.4.0**.
@@ -42,7 +42,7 @@ python3 -m pip download -r viewer/requirements.txt -d viewer/wheels
 
 Auto-discovers sibling files in the same directory:
 - `*.cn_bins.tsv` — bin-level scatter points (optional, falls back to segments).
-  Produced by `cnunify run --output-bins`.
+  Produced by `cnatrace run --output-bins`.
 - `run_summary.json` — metadata (assay, reference, runtime, GC correction)
 
 ### Output
@@ -77,7 +77,7 @@ reports **plotly.js v3.4.0**. The run behind it should use the validated paramet
 | **PNG export** | Camera icon in Plotly toolbar — exports at 3× scale for publication quality |
 | **CN distribution bar** | Length-weighted % of genome in each CN class; chrX hemizygosity and chrY excluded with footnotes |
 | **Run metadata card** | Assay, reference, bin size, GC correction method + r², runtime |
-| **Run command card** | Reconstructed `cnunify run` command for reproducibility |
+| **Run command card** | Reconstructed `cnatrace run` command for reproducibility |
 
 ### Segment color scheme
 

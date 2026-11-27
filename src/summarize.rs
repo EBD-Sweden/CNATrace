@@ -16,7 +16,7 @@ use crate::io::RunSummary;
 /// vec field breaks the build here rather than someone's batch run.
 #[derive(serde::Serialize)]
 struct RunSummaryRow<'a> {
-    cnunify_version: &'a str,
+    cnatrace_version: &'a str,
     command_line: &'a str,
     sample_id: &'a str,
     input_type: &'a str,
@@ -61,7 +61,7 @@ struct RunSummaryRow<'a> {
 impl<'a> From<&'a RunSummary> for RunSummaryRow<'a> {
     fn from(s: &'a RunSummary) -> Self {
         Self {
-            cnunify_version: &s.cnunify_version,
+            cnatrace_version: &s.cnatrace_version,
             command_line: &s.command_line,
             sample_id: &s.sample_id,
             input_type: &s.input_type,
@@ -174,8 +174,8 @@ mod tests {
         RunSummary {
             chrom_lengths: Default::default(),
             n_other_contigs: 0,
-            cnunify_version: "0.0.0-test".into(),
-            command_line: "cnunify run --test".into(),
+            cnatrace_version: "0.0.0-test".into(),
+            command_line: "cnatrace run --test".into(),
             sample_id: sample_id.to_string(),
             input_type: "bam".to_string(),
             input_path: format!("/data/{sample_id}.bam"),
@@ -237,5 +237,15 @@ mod tests {
         assert_eq!(summaries.len(), 2);
         assert_eq!(summaries[0].sample_id, "A");
         assert_eq!(summaries[1].sample_id, "B");
+    }
+
+    #[test]
+    fn reads_the_version_of_a_summary_written_before_the_rename() {
+        let mut v = serde_json::to_value(summary("old")).unwrap();
+        let obj = v.as_object_mut().unwrap();
+        let version = obj.remove("cnatrace_version").unwrap();
+        obj.insert("cnunify_version".into(), version);
+        let s: RunSummary = serde_json::from_value(v).unwrap();
+        assert_eq!(s.cnatrace_version, "0.0.0-test");
     }
 }

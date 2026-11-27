@@ -44,7 +44,7 @@ pub fn read_cool_counts(path: &str, target_bin_size: u64) -> Result<Vec<BinCount
     let file = File::open(path).with_context(|| {
         format!(
             "failed to open cooler file: {path}. \
-If this is a locking error on NFS/Lustre, try HDF5_USE_FILE_LOCKING=FALSE (cnunify \
+If this is a locking error on NFS/Lustre, try HDF5_USE_FILE_LOCKING=FALSE (cnatrace \
 sets that itself unless you have set it to something else)."
         )
     })?;

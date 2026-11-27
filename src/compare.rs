@@ -241,7 +241,7 @@ pub fn run_compare(
     let gw_delta = mean_abs(&all_delta_cn);
 
     // Genome-wide summary → stdout, exact required format.
-    println!("cnunify compare");
+    println!("cnatrace compare");
     println!("  Profile A : {profile_a}");
     println!("  Profile B : {profile_b}");
     println!("  Bin size  : {}", bin_size_label(bin_size));

@@ -38,11 +38,11 @@ const WHEELS: &[(&str, &[u8])] = &[
     ),
 ];
 
-/// Locate a usable interpreter. `CNUNIFY_PYTHON` wins so a user can point at a
+/// Locate a usable interpreter. `CNATRACE_PYTHON` wins so a user can point at a
 /// specific one on a box with several.
 fn find_python() -> Result<String> {
     let mut candidates: Vec<String> = Vec::new();
-    if let Ok(p) = std::env::var("CNUNIFY_PYTHON") {
+    if let Ok(p) = std::env::var("CNATRACE_PYTHON") {
         if !p.is_empty() {
             candidates.push(p);
         }
@@ -63,7 +63,7 @@ fn find_python() -> Result<String> {
     }
     bail!(
         "the report needs python3 >= 3.9 on PATH, and none was found.\n\
-         Set CNUNIFY_PYTHON=/path/to/python3 if it lives somewhere unusual.\n\
+         Set CNATRACE_PYTHON=/path/to/python3 if it lives somewhere unusual.\n\
          (Only the interpreter is needed — Plotly ships inside this binary.)"
     )
 }
@@ -111,19 +111,19 @@ fn is_writable(dir: &Path) -> bool {
     }
 }
 
-/// First writable cache root. `CNUNIFY_CACHE_DIR` lets a site point this at
+/// First writable cache root. `CNATRACE_CACHE_DIR` lets a site point this at
 /// shared scratch; otherwise the XDG location, then `$HOME/.cache`, then the temp
 /// dir — which always works but is wiped between reboots, costing one re-unpack.
 fn base_cache_dir() -> PathBuf {
     let candidates = [
-        std::env::var_os("CNUNIFY_CACHE_DIR").map(PathBuf::from),
+        std::env::var_os("CNATRACE_CACHE_DIR").map(PathBuf::from),
         std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from),
         std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")),
     ];
     for c in candidates.into_iter().flatten() {
         // Absolute only. `HOME=""` yields the *relative* ".cache" once joined, and
         // a relative cache root would unpack the engine into whatever directory
-        // the user happened to run cnunify from — or fail outright when that is
+        // the user happened to run cnatrace from — or fail outright when that is
         // read-only, which is what containers running as a non-root uid hit.
         if c.is_absolute() && is_writable(&c) {
             return c;
@@ -135,7 +135,7 @@ fn base_cache_dir() -> PathBuf {
 /// Where the unpacked engine lives. Keyed by Plotly version *and* script content
 /// so neither a version bump nor a script change can be served from a stale tree.
 fn engine_dir() -> PathBuf {
-    base_cache_dir().join("cnunify").join(format!(
+    base_cache_dir().join("cnatrace").join(format!(
         "report-plotly-{PLOTLY_VERSION}-{}",
         &script_fingerprint()[..12]
     ))
@@ -154,7 +154,7 @@ fn ensure_engine(py: &str) -> Result<PathBuf> {
     }
 
     // Unpack into a private staging directory and rename it into place, so
-    // concurrent cnunify processes cannot interleave writes into a shared tree
+    // concurrent cnatrace processes cannot interleave writes into a shared tree
     // and leave a half-written engine behind. Batch runs do hit this: a parallel
     // sweep starts many `report` calls at once against a cold cache.
     let parent = dir.parent().unwrap_or(Path::new("."));
@@ -208,7 +208,7 @@ for whl in sorted(src.glob("*.whl")):
     std::fs::write(
         staging.join(".complete"),
         format!(
-            "plotly {PLOTLY_VERSION}\nscript {}\ncnunify {}\n",
+            "plotly {PLOTLY_VERSION}\nscript {}\ncnatrace {}\n",
             script_fingerprint(),
             env!("CARGO_PKG_VERSION")
         ),
@@ -292,7 +292,7 @@ pub fn generate(
         // Label the report with the build that produced it. A report from another
         // machine is otherwise impossible to tie to a version, which is the first
         // thing you need when two runs disagree.
-        .env("CNUNIFY_VERSION", env!("CARGO_PKG_VERSION"))
+        .env("CNATRACE_VERSION", env!("CARGO_PKG_VERSION"))
         .status()
         .context("running the Plotly report engine")?;
     if !status.success() {
@@ -366,7 +366,7 @@ mod tests {
     fn empty_path_is_never_writable() {
         // A set-but-empty env var must not resolve to the working directory:
         // `create_dir_all("")` succeeds, so without this guard the engine would
-        // unpack into wherever the user happened to run cnunify.
+        // unpack into wherever the user happened to run cnatrace.
         assert!(!is_writable(Path::new("")));
         assert!(!Path::new(".write-probe-0").exists());
     }

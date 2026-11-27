@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.9.0 — 2026-11-27
+
+**The command is now `cnatrace`.** The tool, the binary and the paper share one name.
+No change to copy-number calling: `cn_bins.tsv` and `cn_profile.tsv` are identical to
+v0.8.2 for the same input and options.
+
+- The binary, the Cargo package, the container entry point and the release archives are
+  named `cnatrace` (`cnatrace run`, `cnatrace report`, ...). Subcommands and options are
+  unchanged; replace the first word of an existing command line.
+- `run_summary.json` records the version as `cnatrace_version`. Summaries written by
+  earlier releases (`cnunify_version`) are still read by `report` and `summarize-runs`.
+- Environment variables: `CNATRACE_CACHE_DIR` and `CNATRACE_PYTHON` replace
+  `CNUNIFY_CACHE_DIR` and `CNUNIFY_PYTHON`. The report engine cache moves to
+  `<cache>/cnatrace/`; an old `<cache>/cnunify/` directory can be deleted.
+- Earlier entries in this file and the `MIGRATION-*.md` notes keep the name the command
+  had at the time.
+
 ## v0.8.2 — 2026-10-09
 
 Report only. No change to copy-number calling: `cn_bins.tsv` and `cn_profile.tsv` are

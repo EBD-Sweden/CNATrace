@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The two genome resolutions must agree.
 
-`cnunify report` computes a render model in Rust and hands it to
+`cnatrace report` computes a render model in Rust and hands it to
 generate_report.py. The script also keeps its own resolution, used when it is run
 standalone with no `--model`. That is two implementations of the same decisions —
 assembly, which sequences are chromosomes, their order, which are sex chromosomes —
@@ -25,9 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # CI runs `cargo test`, which builds the debug binary; a local release build is
 # preferred when present. Without either the test skips rather than passing hollowly.
 BINARY = next(
-    (p for p in (ROOT / "target" / "release" / "cnunify",
-                 ROOT / "target" / "debug" / "cnunify") if p.exists()),
-    ROOT / "target" / "release" / "cnunify",
+    (p for p in (ROOT / "target" / "release" / "cnatrace",
+                 ROOT / "target" / "debug" / "cnatrace") if p.exists()),
+    ROOT / "target" / "release" / "cnatrace",
 )
 SCRIPT = ROOT / "viewer" / "generate_report.py"
 
@@ -52,12 +52,12 @@ def comparable(html):
     """The report with the parts that legitimately differ by invocation removed.
 
     Two of them: the bundled plotly.js (15 MB, identical either way), and the
-    cnunify version row — `cnunify report` passes CNUNIFY_VERSION so the report can
+    cnatrace version row — `cnatrace report` passes CNATRACE_VERSION so the report can
     name the build that rendered it, and a standalone run has no build to name. That
     is metadata about how the script was called, not a genome decision.
     """
     html = re.sub(r"<script.*?</script>", "<!--script-->", html, flags=re.S)
-    return re.sub(r'<tr><td class="ml">cnunify version</td>.*?</tr>', "", html, flags=re.S)
+    return re.sub(r'<tr><td class="ml">CNATrace version</td>.*?</tr>', "", html, flags=re.S)
 
 
 class ModelAndFallbackAgree(unittest.TestCase):
