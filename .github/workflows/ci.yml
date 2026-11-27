@@ -6,7 +6,8 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # 24.04: rust-htslib 0.47 does not compile against the libclang 21 of the 26.04 image
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout
