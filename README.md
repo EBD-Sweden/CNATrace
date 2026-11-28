@@ -12,8 +12,8 @@ actually carries before interpreting the experiment done on it.
 - **Database:** <https://cnatrace.ebdsweden.com> holds the CN profiles of 6,666 public human
   samples (control ChIP-seq from GEO and ENCODE, Hi-C from 4DN) and of the Oli-neu case
   study, searchable by cell line.
-- **Paper:** Huang H, Yip WH, *et al.* *CNATrace uncovers hidden karyotypic confounders in
-  cell lines* (manuscript in preparation). See [Citation](#citation).
+- **Paper:** *CNATrace uncovers hidden karyotypic confounders in cell lines* (manuscript in
+  preparation). See [Citation](#citation).
 
 ```
 count reads per bin  →  correct GC bias  →  segment (CBS)  →  call CN states  →  HTML report
@@ -81,6 +81,10 @@ multi-mapping reads inflate coverage in repeats. Set it; the values used in the 
 
 Hi-C profiles come from raw (unbalanced) cis-contact marginals, read natively; no cooler
 or Juicer installation is needed.
+
+Chromosome names in the input must be those of the FASTA. Some Juicer `.hic` files name
+chromosomes `1`, `2`, … where the UCSC FASTA has `chr1`, `chr2`, …; GC correction then stops
+with an error. Use a FASTA with matching names, or `--gc-method none`.
 
 CUT&RUN and CUT&Tag are accepted (`--assay CUTRUN`, `--assay CUTTAG`) but their coverage
 is dominated by enrichment, and they did not recover copy number reliably in our tests.
@@ -240,7 +244,5 @@ research. Commercial use needs a separate licence from EBD Sweden AB.
 
 ## Citation
 
-Huang H\*, Yip WH\*, Stumberger G, Li S, Gradin K, Bouwman BAM, *et al.* CNATrace uncovers
-hidden karyotypic confounders in cell lines. Manuscript in preparation (2026).
-
-A DOI will be added here when the preprint is posted.
+*CNATrace uncovers hidden karyotypic confounders in cell lines.* Manuscript in preparation
+(2026). The full reference and DOI will be added here when the preprint is posted.
