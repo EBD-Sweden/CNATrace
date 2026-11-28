@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.9.2 — 2026-11-28
+
+**GC correction accepts an input and a FASTA that name chromosomes differently**: `1` or
+`chr1`, `MT` or `chrM`. A Juicer `.hic` with bare names used to stop at the GC step
+against a UCSC FASTA and ran only with `--gc-method none`. The output keeps the names of
+the input.
+
+`compare` matches the chromosomes of two profiles across the two naming schemes; it
+used to report no shared bins (NaN) when a profile had bare names.
+
+No change for inputs whose names already matched the FASTA: `cn_bins.tsv` and
+`cn_profile.tsv` are identical to v0.9.1.
+
 ## v0.9.1 — 2026-11-28
 
 Documentation only. No change to copy-number calling or to any output file.

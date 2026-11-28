@@ -97,7 +97,23 @@ pub fn auto_method_for_assay(assay: Option<&str>) -> GcMethod {
     }
 }
 
-/// Main entry point — dispatches to the chosen correction method.
+/// The FASTA sequence of an input contig. The two naming schemes of one assembly are
+/// the same chromosome: `1` and `chr1`, `MT` and `chrM`.
+fn sequence_of<'a>(seqs: &'a HashMap<String, Vec<u8>>, chrom: &str) -> Option<&'a Vec<u8>> {
+    if let Some(seq) = seqs.get(chrom) {
+        return Some(seq);
+    }
+    let other = match chrom {
+        "MT" => "chrM".to_string(),
+        "chrM" => "MT".to_string(),
+        _ => match chrom.strip_prefix("chr") {
+            Some(bare) => bare.to_string(),
+            None => format!("chr{chrom}"),
+        },
+    };
+    seqs.get(&other)
+}
+
 /// Load a FASTA file into memory. Returns chrom → uppercase bases.
 /// Call once and reuse across methods to avoid loading the genome N times.
 pub fn load_fasta(path: &str) -> Result<HashMap<String, Vec<u8>>> {
@@ -161,13 +177,15 @@ pub fn gc_correct_with_seqs(
     // versa), every bin would fall back to gc=0.5 and GC correction becomes a
     // silent no-op. Detect it instead of returning wrong-but-successful output.
     if *method != GcMethod::None && !bins.is_empty() {
-        let matched = bins.iter().filter(|b| seqs.contains_key(&b.chrom)).count();
+        let matched = bins
+            .iter()
+            .filter(|b| sequence_of(seqs, &b.chrom).is_some())
+            .count();
         if matched == 0 {
             let example = bins.first().map(|b| b.chrom.as_str()).unwrap_or("?");
             anyhow::bail!(
-                "None of the {} input contigs match a FASTA sequence name (e.g. input contig '{}' \
-not found in the reference). This is almost always a chromosome-naming mismatch \
-(e.g. 'chr1' vs '1'). Use a reference whose contig names match the input.",
+                "None of the {} input bins lie on a sequence of the FASTA (e.g. contig '{}'). \
+The FASTA is probably another assembly; use the one the input was aligned to.",
                 bins.len(),
                 example
             );
@@ -184,7 +202,7 @@ not found in the reference). This is almost always a chromosome-naming mismatch 
     let gc_per_bin: Vec<f64> = bins
         .iter()
         .map(|b| {
-            seqs.get(&b.chrom)
+            sequence_of(seqs, &b.chrom)
                 .map(|seq| gc_content(seq, b.start as usize, b.end as usize))
                 .unwrap_or(0.5)
         })
@@ -298,7 +316,7 @@ pub fn gc_correct_with_seqs_params(
     let gc_per_bin: Vec<f64> = bins
         .iter()
         .map(|b| {
-            seqs.get(&b.chrom)
+            sequence_of(seqs, &b.chrom)
                 .map(|seq| gc_content(seq, b.start as usize, b.end as usize))
                 .unwrap_or(0.5)
         })
@@ -493,7 +511,7 @@ fn correct_markov_p(bins: &[BinCount], seqs: &HashMap<String, Vec<u8>>, weight: 
     let expected: Vec<f64> = bins
         .iter()
         .map(|b| {
-            seqs.get(&b.chrom)
+            sequence_of(seqs, &b.chrom)
                 .map(|seq| markov_expected(seq, b.start as usize, b.end as usize, &model))
                 .unwrap_or(1.0)
                 .max(1e-3)
@@ -891,7 +909,7 @@ fn correct_markov(bins: &[BinCount], seqs: &HashMap<String, Vec<u8>>) -> Vec<f64
     let expected: Vec<f64> = bins
         .iter()
         .map(|b| {
-            seqs.get(&b.chrom)
+            sequence_of(seqs, &b.chrom)
                 .map(|seq| markov_expected(seq, b.start as usize, b.end as usize, &model))
                 .unwrap_or(1.0)
                 .max(1e-3)
@@ -1271,12 +1289,11 @@ mod tests {
 
     #[test]
     fn gc_correct_errors_on_total_chrom_name_mismatch() {
-        // Input contigs '1'/'2' but FASTA has 'chr1' → every bin would fall back
-        // to gc=0.5 and correction would be a silent no-op. Must error instead
-        // (production audit HIGH #2).
+        // No input contig is in the FASTA under either naming scheme: every bin would
+        // fall back to gc=0.5 and correction would be a silent no-op. Must error instead.
         let bins = vec![
             BinCount {
-                chrom: "1".into(),
+                chrom: "scaffold_7".into(),
                 start: 0,
                 end: 50,
                 count: 10,
@@ -1284,7 +1301,7 @@ mod tests {
                 status: BinStatus::Ok,
             },
             BinCount {
-                chrom: "2".into(),
+                chrom: "scaffold_9".into(),
                 start: 0,
                 end: 50,
                 count: 20,
@@ -1307,5 +1324,32 @@ mod tests {
             ok.is_ok(),
             "method=none must not trigger the FASTA-match guard"
         );
+    }
+
+    #[test]
+    fn input_without_the_chr_prefix_uses_the_chr_named_fasta() {
+        let bins = |names: [&str; 2]| -> Vec<BinCount> {
+            (0..40)
+                .map(|i| BinCount {
+                    chrom: names[i / 20].into(),
+                    start: (i % 20) as u64 * 10,
+                    end: (i % 20) as u64 * 10 + 10,
+                    count: 50 + (i as u64 * 7) % 23,
+                    gc: 0.0,
+                    status: BinStatus::Ok,
+                })
+                .collect()
+        };
+        let mut seqs: HashMap<String, Vec<u8>> = HashMap::new();
+        seqs.insert("chr1".into(), b"ACGTGGCCATATATGCGCGC".repeat(10));
+        seqs.insert("chrM".into(), b"ATATATATGCATATATATAT".repeat(10));
+
+        let named =
+            gc_correct_with_seqs(&bins(["chr1", "chrM"]), &seqs, &GcMethod::Loess, 0.0, None)
+                .unwrap();
+        let bare =
+            gc_correct_with_seqs(&bins(["1", "MT"]), &seqs, &GcMethod::Loess, 0.0, None).unwrap();
+        let values = |o: &GcCorrectOutcome| o.bins.iter().map(|b| b.log2_ratio).collect::<Vec<_>>();
+        assert_eq!(values(&named), values(&bare));
     }
 }

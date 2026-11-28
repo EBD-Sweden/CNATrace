@@ -29,13 +29,22 @@ fn mouse_chroms() -> Vec<String> {
     v
 }
 
+/// A chromosome under its UCSC name, so `1` in one profile and `chr1` in the other match.
+fn ucsc_name(chrom: &str) -> String {
+    if chrom.starts_with("chr") {
+        chrom.to_string()
+    } else {
+        format!("chr{chrom}")
+    }
+}
+
 /// Auto-detect organism from the chrom names present. Mouse has no chr20–22.
 /// Returns the canonical chromosome set to keep.
 fn canonical_chroms(calls_a: &[CnCall], calls_b: &[CnCall]) -> Vec<String> {
     let has_high_autosome = calls_a
         .iter()
         .chain(calls_b.iter())
-        .any(|c| matches!(c.chrom.as_str(), "chr20" | "chr21" | "chr22"));
+        .any(|c| matches!(ucsc_name(&c.chrom).as_str(), "chr20" | "chr21" | "chr22"));
     if has_high_autosome {
         human_chroms()
     } else {
@@ -88,8 +97,9 @@ fn rebin_chrom(segments: &[&CnCall], bin_size: u64) -> RebinnedChrom {
 fn group_by_chrom<'a>(calls: &'a [CnCall], keep: &[String]) -> BTreeMap<String, Vec<&'a CnCall>> {
     let mut map: BTreeMap<String, Vec<&CnCall>> = BTreeMap::new();
     for c in calls {
-        if keep.iter().any(|k| k == &c.chrom) {
-            map.entry(c.chrom.clone()).or_default().push(c);
+        let name = ucsc_name(&c.chrom);
+        if keep.contains(&name) {
+            map.entry(name).or_default().push(c);
         }
     }
     map
@@ -326,6 +336,20 @@ mod tests {
         let keep = canonical_chroms(&a, &b);
         assert!(keep.contains(&"chr19".to_string()));
         assert!(!keep.contains(&"chr20".to_string()));
+    }
+
+    #[test]
+    fn profiles_with_and_without_the_chr_prefix_share_chromosomes() {
+        let bare = vec![call("1", 0, 100, 0.0, 2), call("22", 0, 100, 0.5, 3)];
+        let named = vec![call("chr1", 0, 100, 0.0, 2), call("chr22", 0, 100, 0.5, 3)];
+        let keep = canonical_chroms(&bare, &named);
+        assert_eq!(keep.len(), 24);
+        let grouped = group_by_chrom(&bare, &keep);
+        assert_eq!(
+            grouped.keys().collect::<Vec<_>>(),
+            group_by_chrom(&named, &keep).keys().collect::<Vec<_>>()
+        );
+        assert_eq!(grouped.len(), 2);
     }
 
     #[test]

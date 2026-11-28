@@ -29,7 +29,7 @@ cnatrace --version
 ```
 
 The installer puts `cnatrace` in `~/.local/bin` (change with `CNATRACE_INSTALL_DIR`) and
-verifies its SHA-256. Pin a release with `CNATRACE_VERSION=v0.9.1`.
+verifies its SHA-256. Pin a release with `CNATRACE_VERSION=v0.9.2`.
 
 Prebuilt binaries are for x86_64 Linux with glibc ≥ 2.31 (Ubuntu 20.04+, Debian 11+,
 RHEL/Rocky 9, most clusters). On other systems, build from source or use the container.
@@ -82,9 +82,8 @@ multi-mapping reads inflate coverage in repeats. Set it; the values used in the 
 Hi-C profiles come from raw (unbalanced) cis-contact marginals, read natively; no cooler
 or Juicer installation is needed.
 
-Chromosome names in the input must be those of the FASTA. Some Juicer `.hic` files name
-chromosomes `1`, `2`, … where the UCSC FASTA has `chr1`, `chr2`, …; GC correction then stops
-with an error. Use a FASTA with matching names, or `--gc-method none`.
+The input and the FASTA may name chromosomes differently (`1` or `chr1`, `MT` or `chrM`),
+as some Juicer `.hic` files do. The output keeps the names of the input.
 
 CUT&RUN and CUT&Tag are accepted (`--assay CUTRUN`, `--assay CUTTAG`) but their coverage
 is dominated by enrichment, and they did not recover copy number reliably in our tests.
