@@ -29,7 +29,7 @@ cnatrace --version
 ```
 
 The installer puts `cnatrace` in `~/.local/bin` (change with `CNATRACE_INSTALL_DIR`) and
-verifies its SHA-256. Pin a release with `CNATRACE_VERSION=v0.9.0`.
+verifies its SHA-256. Pin a release with `CNATRACE_VERSION=v0.9.1`.
 
 Prebuilt binaries are for x86_64 Linux with glibc ≥ 2.31 (Ubuntu 20.04+, Debian 11+,
 RHEL/Rocky 9, most clusters). On other systems, build from source or use the container.
@@ -150,7 +150,7 @@ paper, is in this repository: [`masks/hg38.control_depleted.v3.bed`](masks/hg38.
 |---|---|---|
 | Bin size | 25 kb | 50 kb |
 | `--min-mapq` | 20 (ATAC-seq: 40; Hi-C: not applicable) | 30 (Hi-C: not applicable) |
-| GC correction | LOESS; skipped for WGS at r² < 0.3 | LOESS |
+| GC correction | LOESS; skipped for WGS at r² < 0.3; none for Hi-C (`--gc-method none`) | LOESS, every assay |
 | Segmentation | CBS, t = 3.0, min 5 bins | CBS, t = 3.0, min 5 bins |
 | `--min-bin-depth-fraction` | — | 0.2 |
 | Mask | — | `hg38.control_depleted.v3.bed` |
@@ -169,7 +169,7 @@ cnatrace call --segments sample.seg.tsv --output sample.cn_profile.tsv
 ```
 
 The command was named `cnunify` up to v0.8.2, and that name appears in the result files of
-the database (`cnunify_version`, the recorded command line). Copy-number calling in v0.9.0
+the database (`cnunify_version`, the recorded command line). Copy-number calling in v0.9
 is unchanged from v0.8.2; only the name differs.
 
 ## The HTML report

@@ -288,13 +288,13 @@ enum Commands {
         #[arg(long)]
         gc_method: Option<String>,
         /// Skip GC correction when GC–log(coverage) r² is below this threshold.
-        /// Default 0.3 for WGS (skip when bias is absent — improves r by ~0.045).
-        /// Non-WGS assays always apply correction regardless of this value.
+        /// Applies to WGS only: correcting a bias that is absent adds noise.
+        /// Other assays are always corrected.
         /// Ignored when --gc-method is none.
         #[arg(long, default_value = "0.3")]
         gc_bias_threshold: f64,
-        /// Minimum BAM mapping quality. 0 = no filter. Set to 40 to mirror the
-        /// Wenjing/OLINE pipeline (sambamba mapping_quality>=40). Ignored for
+        /// Minimum BAM mapping quality. 0 = no filter, which lets multi-mapping
+        /// reads inflate coverage in repeats; 20 to 30 is usual. Ignored for
         /// --cool / --hic inputs.
         #[arg(long, default_value = "0")]
         min_mapq: u8,
@@ -316,12 +316,12 @@ enum Commands {
         /// its retained cn_bins.tsv instead, with no BAM.
         #[arg(long)]
         blacklist: Option<String>,
-        /// C3: zero out bins whose depth is below this fraction of the genome-wide
+        /// Zero out bins whose depth is below this fraction of the genome-wide
         /// median depth. Removes centromeric / satellite-repeat noise.
-        /// Default 0.0 = disabled. Use 0.2 to remove the bottom 6.5% of mm10 bins.
+        /// Default 0.0 = disabled; the public database uses 0.2.
         #[arg(long, default_value = "0.0")]
         min_bin_depth_fraction: f64,
-        /// A3: path to a BED file of enrichment peaks (e.g. called by MACS3/SEACR).
+        /// Path to a BED file of enrichment peaks (e.g. called by MACS3/SEACR).
         /// Peak-overlapping bins are excluded from the GC regression fit but their
         /// counts are kept intact — the GC model learned from background bins is
         /// applied to peak bins too. Reduces enrichment-driven GC distortion for
@@ -382,10 +382,10 @@ enum Commands {
         /// Minimum BAM mapping quality. 0 = no filter.
         #[arg(long, default_value = "0")]
         min_mapq: u8,
-        /// C2: ENCODE blacklist BED. Bins overlapping blacklisted regions are zeroed.
+        /// BED of regions to mask. Bins overlapping them are zeroed.
         #[arg(long)]
         blacklist: Option<String>,
-        /// C3: zero bins below this fraction of genome-wide median depth.
+        /// Zero bins below this fraction of genome-wide median depth.
         /// Default 0.0 = disabled. Use 0.2 for centromere/satellite noise removal.
         #[arg(long, default_value = "0.0")]
         min_bin_depth_fraction: f64,
@@ -414,12 +414,12 @@ enum Commands {
         corrected: String,
         #[arg(long)]
         output: String,
-        /// B1: CBS t-statistic threshold. Splits below this are not made.
-        /// Default 3.0 (WGS). Use 4.0+ for sparse assays (ATAC/ChIP) to reduce
-        /// over-segmentation at low coverage.
+        /// CBS t-statistic threshold. Splits below this are not made.
+        /// Default 3.0. 4.0 or more gives fewer breakpoints on sparse assays
+        /// (ATAC/ChIP) at low coverage.
         #[arg(long, default_value = "3.0")]
         t_threshold: f64,
-        /// B1: minimum bins per segment. Splits that would create a segment
+        /// Minimum bins per segment. Splits that would create a segment
         /// smaller than this are rejected. Default 5.
         #[arg(long, default_value = "5")]
         min_bins: usize,

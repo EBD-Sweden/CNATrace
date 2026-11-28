@@ -1,5 +1,5 @@
 #!/bin/sh
-# CNATrace — Plotly HTML report (the renderer behind the validated reports on seth).
+# CNATrace — Plotly HTML report.
 #
 #   ./run_report.sh <SAMPLE.cn_profile.tsv> [output.html]
 #

@@ -1,4 +1,4 @@
-# Pinned so the report renders identically to the validated reports on seth.
+# Pinned: a different Plotly draws the report differently.
 # plotly 6.6.0 bundles plotly.js v3.4.0 — the exact pair behind CD16_report.html.
 # Do not float this: a different plotly ships a different plotly.js, which changes
 # the rendering. generate_report.py needs nothing else (stdlib otherwise).

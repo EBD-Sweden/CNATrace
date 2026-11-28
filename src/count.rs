@@ -7,9 +7,7 @@
 ///       not QC-fail (0x200), not duplicate (0x400).
 ///   • Reads with `record.mapq() < min_mapq` are skipped. The threshold is
 ///     supplied by the caller (CLI `--min-mapq`, default `0` = no filter).
-///     Set `min_mapq = 40` to mirror the original Wenjing/OLINE pipeline filter
-///     (sambamba -F "mapping_quality>=40"), keeping only confidently
-///     unique-mapped reads.
+///     Set it to keep only confidently unique-mapped reads.
 ///   • Works with any sorted BAM — no index required.
 ///
 /// Post-count filters (call in order after count_reads):

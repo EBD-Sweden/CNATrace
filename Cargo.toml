@@ -1,6 +1,6 @@
 [package]
 name = "cnatrace"
-version = "0.9.0"
+version = "0.9.1"
 edition = "2021"
 description = "Copy-number profiles from WGS, ChIP-seq, ATAC-seq and Hi-C data"
 license-file = "LICENSE"

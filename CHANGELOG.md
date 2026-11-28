@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.9.1 — 2026-11-28
+
+Documentation only. No change to copy-number calling or to any output file.
+
+- The option help (`cnatrace <command> --help`) is reworded for readers outside the
+  project.
+- The repository holds the tool only: development logs, sample inventories, one-off
+  rerun scripts and the multi-sample development viewer are removed. The public
+  database at <https://cnatrace.ebdsweden.com> replaces that viewer.
+- `viewer/` keeps the report renderer (`generate_report.py`) that is built into the
+  binary.
+
 ## v0.9.0 — 2026-11-27
 
 **The command is now `cnatrace`.** The tool, the binary and the paper share one name.
