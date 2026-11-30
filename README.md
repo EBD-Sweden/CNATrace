@@ -249,3 +249,6 @@ Ang JYJ, Bartosovic M, Leung D, Castelo-Branco G, Carninci P, Crosetto N, Bienko
 (2026). The DOI will be added here when the preprint is posted.
 
 \* These authors contributed equally. # Co-corresponding authors.
+
+The software is archived on Zenodo. This DOI always points to the latest release:
+[10.5281/zenodo.24679748](https://doi.org/10.5281/zenodo.24679748).
