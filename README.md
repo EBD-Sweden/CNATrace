@@ -243,5 +243,9 @@ research. Commercial use needs a separate licence from EBD Sweden AB.
 
 ## Citation
 
+Huang H\*, Yip WH\*, Stumberger G, Li S, Gradin K, Bouwman BAM, Agirre E, Carlström K, Aw JTM,
+Ang JYJ, Bartosovic M, Leung D, Castelo-Branco G, Carninci P, Crosetto N, Bienko M#, Kang W#.
 *CNATrace uncovers hidden karyotypic confounders in cell lines.* Manuscript in preparation
-(2026). The full reference and DOI will be added here when the preprint is posted.
+(2026). The DOI will be added here when the preprint is posted.
+
+\* These authors contributed equally. # Co-corresponding authors.
