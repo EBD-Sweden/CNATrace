@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.3 — 2026-11-30
+
+The first release archived on Zenodo. `.zenodo.json` carries the authors and the licence
+of the record, and the README citation lists the authors of the manuscript.
+
+No change to the program: every output is identical to v0.9.2.
+
 ## v0.9.2 — 2026-11-28
 
 **GC correction accepts an input and a FASTA that name chromosomes differently**: `1` or

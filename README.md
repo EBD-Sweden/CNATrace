@@ -29,7 +29,7 @@ cnatrace --version
 ```
 
 The installer puts `cnatrace` in `~/.local/bin` (change with `CNATRACE_INSTALL_DIR`) and
-verifies its SHA-256. Pin a release with `CNATRACE_VERSION=v0.9.2`.
+verifies its SHA-256. Pin a release with `CNATRACE_VERSION=v0.9.3`.
 
 Prebuilt binaries are for x86_64 Linux with glibc ≥ 2.31 (Ubuntu 20.04+, Debian 11+,
 RHEL/Rocky 9, most clusters). On other systems, build from source or use the container.

@@ -1,0 +1,95 @@
+{
+  "title": "CNATrace: copy-number profiles from DNA-based sequencing assays without a matched normal",
+  "description": "<p>CNATrace extracts a genome-wide copy-number profile from any DNA-based sequencing assay that broadly samples the genome (WGS, ChIP-seq, ATAC-seq, Hi-C, GPSeq, RADICL-seq), from a BAM or a Hi-C contact matrix, without a matched normal sample. It is meant as a routine quality-control step: check which karyotype a cell line stock carries before interpreting the experiment done on it.</p><p>Software of the manuscript <em>CNATrace uncovers hidden karyotypic confounders in cell lines</em>. The database of public profiles is at https://cnatrace.ebdsweden.com.</p>",
+  "upload_type": "software",
+  "access_right": "open",
+  "license": "polyform-noncommercial-1.0.0",
+  "creators": [
+    {
+      "name": "Huang, Hao",
+      "affiliation": "EBD Sweden, Stockholm, Sweden"
+    },
+    {
+      "name": "Yip, Wing Hin",
+      "affiliation": "Department of Microbiology, Tumor and Cell Biology, Karolinska Institutet, Stockholm, Sweden; Science for Life Laboratory, Solna, Sweden"
+    },
+    {
+      "name": "Stumberger, Gabriela",
+      "affiliation": "Department of Microbiology, Tumor and Cell Biology, Karolinska Institutet, Stockholm, Sweden; Science for Life Laboratory, Solna, Sweden; Faculty of Biology, Ludwig-Maximilians-Universität München, Munich, Germany"
+    },
+    {
+      "name": "Li, Sen",
+      "affiliation": "Department of Microbiology, Tumor and Cell Biology, Karolinska Institutet, Stockholm, Sweden; Science for Life Laboratory, Solna, Sweden"
+    },
+    {
+      "name": "Gradin, Katarina",
+      "affiliation": "Department of Microbiology, Tumor and Cell Biology, Karolinska Institutet, Stockholm, Sweden; Science for Life Laboratory, Solna, Sweden"
+    },
+    {
+      "name": "Bouwman, Britta A.M.",
+      "affiliation": "Department of Microbiology, Tumor and Cell Biology, Karolinska Institutet, Stockholm, Sweden; Science for Life Laboratory, Solna, Sweden"
+    },
+    {
+      "name": "Agirre, Eneritz",
+      "affiliation": "Laboratory of Molecular Neurobiology, Department of Medical Biochemistry and Biophysics, Karolinska Institutet, Stockholm, Sweden"
+    },
+    {
+      "name": "Carlström, Karl",
+      "affiliation": "Laboratory of Molecular Neurobiology, Department of Medical Biochemistry and Biophysics, Karolinska Institutet, Stockholm, Sweden"
+    },
+    {
+      "name": "Aw, Jacqueline T. M.",
+      "affiliation": "Division of Life Science, The Hong Kong University of Science and Technology, Clear Water Bay, Hong Kong, SAR, China"
+    },
+    {
+      "name": "Ang, Julie Y. J.",
+      "affiliation": "Division of Life Science, The Hong Kong University of Science and Technology, Clear Water Bay, Hong Kong, SAR, China"
+    },
+    {
+      "name": "Bartosovic, Marek",
+      "affiliation": "Laboratory of Molecular Neurobiology, Department of Medical Biochemistry and Biophysics, Karolinska Institutet, Stockholm, Sweden"
+    },
+    {
+      "name": "Leung, Danny",
+      "affiliation": "Division of Life Science, The Hong Kong University of Science and Technology, Clear Water Bay, Hong Kong, SAR, China; Center for Epigenomics Research, The Hong Kong University of Science and Technology, Clear Water Bay, Hong Kong, SAR, China"
+    },
+    {
+      "name": "Castelo-Branco, Gonçalo",
+      "affiliation": "Science for Life Laboratory, Solna, Sweden; Laboratory of Molecular Neurobiology, Department of Medical Biochemistry and Biophysics, Karolinska Institutet, Stockholm, Sweden"
+    },
+    {
+      "name": "Carninci, Piero",
+      "affiliation": "Human Technopole, Milan, Italy; RIKEN Center for Integrative Medical Sciences, Yokohama, Kanagawa 230-0045, Japan"
+    },
+    {
+      "name": "Crosetto, Nicola",
+      "affiliation": "Department of Microbiology, Tumor and Cell Biology, Karolinska Institutet, Stockholm, Sweden; Science for Life Laboratory, Solna, Sweden; Human Technopole, Milan, Italy"
+    },
+    {
+      "name": "Bienko, Magda",
+      "affiliation": "Department of Microbiology, Tumor and Cell Biology, Karolinska Institutet, Stockholm, Sweden; Science for Life Laboratory, Solna, Sweden; Human Technopole, Milan, Italy"
+    },
+    {
+      "name": "Kang, Wenjing",
+      "affiliation": "Department of Microbiology, Tumor and Cell Biology, Karolinska Institutet, Stockholm, Sweden; Science for Life Laboratory, Solna, Sweden"
+    }
+  ],
+  "keywords": [
+    "copy number",
+    "karyotype",
+    "cell lines",
+    "quality control",
+    "ChIP-seq",
+    "Hi-C",
+    "WGS",
+    "ATAC-seq",
+    "bioinformatics"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://cnatrace.ebdsweden.com",
+      "relation": "isSupplementedBy",
+      "resource_type": "dataset"
+    }
+  ]
+}
