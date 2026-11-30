@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/cnatrace-logo-dark.svg">
+    <img src="assets/cnatrace-logo.svg" alt="CNATrace" width="480">
+  </picture>
+</p>
+
 # CNATrace
 
 CNATrace extracts a genome-wide copy-number (CN) profile from any DNA-based sequencing
