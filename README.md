@@ -19,6 +19,10 @@ actually carries before interpreting the experiment done on it.
 - **Database:** <https://cnatrace.ebdsweden.com> holds the CN profiles of 6,666 public human
   samples (control ChIP-seq from GEO and ENCODE, Hi-C from 4DN) and of the Oli-neu case
   study, searchable by cell line.
+- **AI assistants:** the database has a [Model Context Protocol](https://modelcontextprotocol.io)
+  server at `https://cnatrace.ebdsweden.com/mcp` (read-only, no account). It lets an assistant
+  look up cell lines, samples and regions, and write correct `cnatrace` commands. In Claude Code:
+  `claude mcp add --transport http cnatrace https://cnatrace.ebdsweden.com/mcp`.
 - **Paper:** *CNATrace uncovers hidden karyotypic confounders in cell lines* (manuscript in
   preparation). See [Citation](#citation).
 
