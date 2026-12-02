@@ -94,6 +94,12 @@
       "identifier": "https://cnatrace.ebdsweden.com",
       "relation": "isSupplementedBy",
       "resource_type": "dataset"
+    },
+    {
+      "identifier": "10.64898/2026.12.01.770423",
+      "scheme": "doi",
+      "relation": "isSupplementTo",
+      "resource_type": "publication-preprint"
     }
   ]
 }

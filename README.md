@@ -19,6 +19,8 @@ actually carries before interpreting the experiment done on it.
 - **Database:** <https://cnatrace.ebdsweden.com> holds the CN profiles of 6,666 public human
   samples (control ChIP-seq from GEO and ENCODE, Hi-C from 4DN) and of the Oli-neu case
   study, searchable by cell line.
+- **Preprint:** [CNATrace uncovers hidden karyotypic confounders in cell lines](https://www.biorxiv.org/content/10.64898/2026.12.01.770423v1)
+  (bioRxiv, 2026).
 - **AI assistants:** the database has a [Model Context Protocol](https://modelcontextprotocol.io)
   server at `https://cnatrace.ebdsweden.com/mcp` (read-only, no account). It lets an assistant
   look up cell lines, samples and regions, and write correct `cnatrace` commands. In Claude Code:
@@ -257,8 +259,8 @@ research. Commercial use needs a separate licence from EBD Sweden AB.
 Huang H, Yip WH, Stumberger G, Li S, Gradin K, Bouwman BAM, Agirre E, Carlström K, Aw JTM,
 Ang JYJ, Diekmann C, Bartosovic M, Leung D, Castelo-Branco G, Carninci P, Crosetto N, Bienko M,
 Kang W.
-*CNATrace uncovers hidden karyotypic confounders in cell lines.* Manuscript in preparation
-(2026). The DOI will be added here when the preprint is posted.
+*CNATrace uncovers hidden karyotypic confounders in cell lines.* bioRxiv 2026.12.01.770423
+(2026). doi: [10.64898/2026.12.01.770423](https://www.biorxiv.org/content/10.64898/2026.12.01.770423v1)
 
 The software is archived on Zenodo. This DOI always points to the latest release:
 [10.5281/zenodo.24679748](https://doi.org/10.5281/zenodo.24679748).
